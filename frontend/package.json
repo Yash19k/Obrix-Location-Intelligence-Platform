@@ -1,13 +1,13 @@
 {
   "name": "obrix-frontend",
   "private": true,
-  "version": "0.1.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "lint": "eslint . --ext js,jsx --report-unused-disable-directives --max-warnings 0"
+    "lint": "eslint . --report-unused-disable-directives --max-warnings 0"
   },
   "dependencies": {
     "@react-three/drei": "^9.122.0",
@@ -21,7 +21,6 @@
     "react-hot-toast": "^2.4.1",
     "react-leaflet": "^4.2.1",
     "react-router-dom": "^6.26.2",
-    "recharts": "^3.9.2",
     "tailwind-merge": "^3.6.0",
     "three": "^0.160.1",
     "zustand": "^5.0.0"
