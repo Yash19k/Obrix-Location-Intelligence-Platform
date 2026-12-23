@@ -1,0 +1,8 @@
+[Unit]
+Description=Obrix database backup to S3
+After=postgresql.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/obrix/deploy
+ExecStart=/opt/obrix/current/server/backup.sh

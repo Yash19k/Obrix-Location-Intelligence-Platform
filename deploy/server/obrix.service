@@ -1,0 +1,32 @@
+[Unit]
+Description=Obrix API (gunicorn)
+After=network-online.target postgresql.service
+Wants=network-online.target postgresql.service
+
+[Service]
+Type=notify
+User=obrix
+Group=obrix
+EnvironmentFile=/etc/obrix/env
+WorkingDirectory=/opt/obrix/current/backend
+# Threads, because requests mostly wait for the AI or for map servers.
+ExecStart=/opt/obrix/current/venv/bin/gunicorn config.wsgi:application \
+  --bind 127.0.0.1:8000 --worker-class gthread --workers 2 --threads 8 \
+  --timeout 90 --graceful-timeout 50 --max-requests 2000 --max-requests-jitter 200 \
+  --worker-tmp-dir /dev/shm --access-logfile - --access-logformat '%%(h)s "%%(m)s %%(U)s" %%(s)s %%(M)sms'
+Restart=always
+RestartSec=3
+TimeoutStopSec=60
+MemoryHigh=900M
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
