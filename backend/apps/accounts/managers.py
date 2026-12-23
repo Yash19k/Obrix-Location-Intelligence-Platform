@@ -9,6 +9,11 @@ from django.contrib.auth.base_user import BaseUserManager
 class UserManager(BaseUserManager):
     """Manager for the custom User model."""
 
+    def get_by_natural_key(self, username):
+        """Log in regardless of how the email was capitalised."""
+        exact = self.filter(email=username).first()
+        return exact or self.get(email__iexact=username)
+
     def create_user(self, email: str, password: str, **extra_fields):
         """Create and return a regular user."""
         if not email:

@@ -6,6 +6,8 @@ Serializers for the accounts app.
 - CustomTokenObtainPairSerializer: Extends JWT response with user metadata
 """
 
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
@@ -29,9 +31,19 @@ class RegisterSerializer(serializers.ModelSerializer):
         model = User
         fields = ("email", "full_name", "password", "password2")
 
+    def validate_email(self, value):
+        value = value.strip().lower()
+        if User.objects.filter(email__iexact=value).exists():
+            raise serializers.ValidationError("An account with this email already exists.")
+        return value
+
     def validate(self, attrs):
         if attrs["password"] != attrs["password2"]:
             raise serializers.ValidationError({"password": "Passwords do not match."})
+        try:
+            validate_password(attrs["password"], User(email=attrs["email"], full_name=attrs.get("full_name", "")))
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"password": list(exc.messages)})
         return attrs
 
     def create(self, validated_data):

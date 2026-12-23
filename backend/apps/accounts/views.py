@@ -14,6 +14,8 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
+from core.throttles import LoginThrottle, RegisterThrottle
+
 from .serializers import RegisterSerializer, UserProfileSerializer, CustomTokenObtainPairSerializer
 
 
@@ -26,6 +28,8 @@ class RegisterView(generics.CreateAPIView):
 
     serializer_class = RegisterSerializer
     permission_classes = (permissions.AllowAny,)
+    authentication_classes = ()  # an expired token must not block signing up
+    throttle_classes = (RegisterThrottle,)
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
@@ -49,6 +53,7 @@ class LoginView(TokenObtainPairView):
 
     serializer_class = CustomTokenObtainPairSerializer
     permission_classes = (permissions.AllowAny,)
+    throttle_classes = (LoginThrottle,)
 
 
 class LogoutView(APIView):
@@ -56,9 +61,11 @@ class LogoutView(APIView):
     POST /api/v1/auth/logout/
     Blacklists the refresh token to invalidate the session.
     The access token will naturally expire after its lifetime.
+    Works with an expired access token: the refresh token itself is the proof.
     """
 
-    permission_classes = (permissions.IsAuthenticated,)
+    permission_classes = (permissions.AllowAny,)
+    authentication_classes = ()
 
     def post(self, request):
         try:
