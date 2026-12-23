@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom'
-import { MapPin, ArrowRight, CheckCircle2, GitCompare, ShieldCheck } from 'lucide-react'
+import { ArrowRight, CheckCircle2, GitCompare } from 'lucide-react'
 
 export default function LocationComparison() {
   const navigate = useNavigate()
@@ -20,7 +20,7 @@ export default function LocationComparison() {
           </h2>
 
           <p className="text-base sm:text-lg text-[#5D6675] font-sans">
-            Compare candidate sites side-by-side on accessibility, catchment, and competitive density.
+            Compare two sites side by side on accessibility, catchment and competition. The scores below are examples.
           </p>
         </div>
 

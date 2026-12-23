@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom'
-import { MapPin, ArrowRight, Bookmark, GitCompare, MessageSquareText, FileText, CheckCircle2, AlertTriangle, Layers, Navigation } from 'lucide-react'
+import { MapPin, Bookmark, GitCompare, MessageSquareText, FileText, CheckCircle2, AlertTriangle, Navigation } from 'lucide-react'
 
 export default function AnalyzeShowcase() {
   const navigate = useNavigate()
@@ -35,12 +35,12 @@ export default function AnalyzeShowcase() {
                 <span className="w-3 h-3 rounded-full bg-[#E2E8F0]" />
               </div>
               <span className="text-xs font-mono text-[#8A94A3] ml-3">
-                obrix.app/analyze/req-042
+                Obrix / Analyze
               </span>
             </div>
             <div className="flex items-center gap-2 text-xs font-mono text-[#5D6675]">
               <span className="bg-[#E7F7E9] text-[#43B96B] font-semibold px-2 py-0.5 rounded border border-[#43B96B]/20">
-                LIVE ANALYTICS ENGINE
+                EXAMPLE
               </span>
             </div>
           </div>
@@ -96,7 +96,7 @@ export default function AnalyzeShowcase() {
 
                 {/* Map Bottom Coordinates Overlay */}
                 <div className="absolute bottom-3 left-3 bg-white/90 backdrop-blur border border-[#DDE3EC] px-3 py-1.5 rounded-lg text-[11px] font-mono text-[#5D6675]">
-                  LAT: 23.0225° N | LNG: 72.5714° E | ELEV: 53m
+                  LAT: 23.0225° N | LNG: 72.5714° E
                 </div>
               </div>
             </div>
@@ -134,10 +134,9 @@ export default function AnalyzeShowcase() {
 
                   {[
                     { label: 'Accessibility', val: 91 },
-                    { label: 'Catchment', val: 87 },
-                    { label: 'Competition', val: 74 },
-                    { label: 'Infrastructure', val: 82 },
-                    { label: 'Environment', val: 86 },
+                    { label: 'Population & Catchment', val: 87 },
+                    { label: 'Commercial Activity', val: 82 },
+                    { label: 'Low Competition', val: 74 },
                   ].map((factor) => (
                     <div key={factor.label} className="space-y-1">
                       <div className="flex justify-between text-xs font-medium text-[#08111F]">

@@ -1,7 +1,10 @@
+import { lazy, Suspense } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowRight, Compass } from 'lucide-react'
-import HeroGlobeVisualization from './HeroGlobeVisualization'
+import { ArrowRight } from 'lucide-react'
 import KineticText from '@/components/ui/KineticText'
+
+// The 3D library is large; the text must not wait for it.
+const HeroGlobeVisualization = lazy(() => import('./HeroGlobeVisualization'))
 
 export default function HeroSection() {
   const navigate = useNavigate()
@@ -83,7 +86,9 @@ export default function HeroSection() {
 
         {/* RIGHT COLUMN — Product Visualization */}
         <div className="lg:col-span-6 w-full flex items-center justify-center">
-          <HeroGlobeVisualization />
+          <Suspense fallback={<div className="h-[360px] sm:h-[460px] lg:h-[560px]" />}>
+            <HeroGlobeVisualization />
+          </Suspense>
         </div>
       </div>
     </section>

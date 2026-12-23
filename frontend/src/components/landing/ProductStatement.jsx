@@ -1,5 +1,3 @@
-import { Compass, Network } from 'lucide-react'
-
 export default function ProductStatement() {
   return (
     <section className="relative py-24 sm:py-32 px-4 sm:px-6 lg:px-8 bg-white border-y border-[#DDE3EC] overflow-hidden">

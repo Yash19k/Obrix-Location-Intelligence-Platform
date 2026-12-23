@@ -1,32 +1,28 @@
 import { useNavigate } from 'react-router-dom'
-import { Bookmark, History, FileText, MessageSquareText, ChevronRight, Folder } from 'lucide-react'
+import { Bookmark, History, FileText, MessageSquareText, ChevronRight } from 'lucide-react'
 
 const WORKSPACE_ITEMS = [
   {
     icon: Bookmark,
     title: 'Saved Locations',
-    count: '12 Sites',
     desc: 'Organize candidate locations across expansion projects.',
     route: '/saved-locations',
   },
   {
     icon: History,
     title: 'Recent Analyses',
-    count: '24 Reports',
     desc: 'Review past Site Readiness Scores and factor breakdowns.',
     route: '/dashboard',
   },
   {
     icon: FileText,
     title: 'Generated Reports',
-    count: '8 Documents',
     desc: 'Access exportable executive location intelligence reports.',
     route: '/reports',
   },
   {
     icon: MessageSquareText,
     title: 'Ask Obrix Threads',
-    count: '16 Chats',
     desc: 'Resume AI location consultant conversations.',
     route: '/ask-obrix',
   },
@@ -70,9 +66,6 @@ export default function WorkspacePreview() {
                     <div className="w-10 h-10 rounded-lg bg-[#E9EFFF] text-[#315CF5] flex items-center justify-center group-hover:bg-[#315CF5] group-hover:text-white transition-colors">
                       <Icon className="w-5 h-5" />
                     </div>
-                    <span className="text-xs font-mono text-[#8A94A3] bg-[#F6F8FC] px-2 py-0.5 rounded border border-[#DDE3EC]">
-                      {item.count}
-                    </span>
                   </div>
 
                   <h3 className="text-base font-bold text-[#08111F] mb-1 font-sans">

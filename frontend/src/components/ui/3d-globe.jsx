@@ -5,12 +5,10 @@ import * as THREE from 'three'
 import { cn } from '@/lib/utils'
 
 // ============================================================================
-// Constants - Earth Texture URLs (NASA Blue Marble)
+// Constants - Earth textures (NASA Blue Marble, from the three-globe examples, MIT)
 // ============================================================================
-export const DEFAULT_EARTH_TEXTURE =
-  'https://unpkg.com/three-globe@2.31.0/example/img/earth-blue-marble.jpg'
-export const DEFAULT_BUMP_TEXTURE =
-  'https://unpkg.com/three-globe@2.31.0/example/img/earth-topology.png'
+const DEFAULT_EARTH_TEXTURE = '/globe/earth.jpg'
+const DEFAULT_BUMP_TEXTURE = '/globe/relief.jpg'
 
 // ============================================================================
 // Utility Functions
@@ -19,7 +17,7 @@ export const DEFAULT_BUMP_TEXTURE =
 /**
  * Convert latitude/longitude to 3D Cartesian coordinates
  */
-export function latLngToVector3(lat, lng, radius) {
+function latLngToVector3(lat, lng, radius) {
   const phi = (90 - lat) * (Math.PI / 180)
   const theta = (lng + 180) * (Math.PI / 180)
 
@@ -31,10 +29,10 @@ export function latLngToVector3(lat, lng, radius) {
 }
 
 // ============================================================================
-// Marker Component (Original Aceternity Avatar Pins with Occlusion Check)
+// Marker Component (pins that hide behind the globe)
 // ============================================================================
 
-function Marker({ marker, radius, defaultSize = 0.06, onClick, onHover }) {
+function Marker({ marker, radius, onClick, onHover }) {
   const [hovered, setHovered] = useState(false)
   const [isVisible, setIsVisible] = useState(true)
   const groupRef = useRef(null)
@@ -129,23 +127,14 @@ function Marker({ marker, radius, defaultSize = 0.06, onClick, onHover }) {
               hovered && 'scale-125 shadow-xl ring-1 ring-white/50'
             )}
             style={{
-              width: '10px',
-              height: '10px',
+              width: '7px',
+              height: '7px',
             }}
             onMouseEnter={handlePointerEnter}
             onMouseLeave={handlePointerLeave}
             onClick={handleClick}
           >
-            {marker.src ? (
-              <img
-                src={marker.src}
-                alt={marker.label || 'Marker'}
-                className="h-full w-full object-cover"
-                draggable={false}
-              />
-            ) : (
-              <div className="w-full h-full bg-[#315CF5]" />
-            )}
+            <div title={marker.label} className="w-full h-full bg-[#315CF5] border border-white rounded-full" />
           </div>
         </Html>
       </group>
@@ -158,8 +147,6 @@ function Marker({ marker, radius, defaultSize = 0.06, onClick, onHover }) {
 // ============================================================================
 
 function RotatingGlobe({ config, markers, onMarkerClick, onMarkerHover }) {
-  const groupRef = useRef(null)
-
   // Load Earth texture & elevation bump map
   const [earthTexture, bumpTexture] = useTexture([
     config.textureUrl,
@@ -186,7 +173,8 @@ function RotatingGlobe({ config, markers, onMarkerClick, onMarkerHover }) {
   }, [config.radius])
 
   return (
-    <group ref={groupRef}>
+    // Turned so that `startLongitude` faces the visitor first.
+    <group rotation={[0, -THREE.MathUtils.degToRad(90 + config.startLongitude), 0]}>
       {/* Base Earth Sphere */}
       <mesh geometry={geometry}>
         <meshStandardMaterial
@@ -216,7 +204,6 @@ function RotatingGlobe({ config, markers, onMarkerClick, onMarkerHover }) {
           key={`marker-${index}-${marker.lat}-${marker.lng}`}
           marker={marker}
           radius={config.radius}
-          defaultSize={config.markerSize}
           onClick={onMarkerClick}
           onHover={onMarkerHover}
         />
@@ -376,8 +363,7 @@ const defaultConfig = {
   enablePan: false,
   minDistance: 4,
   maxDistance: 12,
-  initialRotation: { x: 0, y: 0 },
-  markerSize: 0.06,
+  startLongitude: 72.6, // Ahmedabad
   showWireframe: false,
   wireframeColor: '#4a9eff',
   ambientIntensity: 0.9,
@@ -429,4 +415,3 @@ export function Globe3D({
   )
 }
 
-export default Globe3D

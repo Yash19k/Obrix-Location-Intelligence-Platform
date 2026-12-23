@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { MessageSquareText, Sparkles, ArrowRight, User, Bot, Send, HelpCircle } from 'lucide-react'
+import { Sparkles, ArrowRight, User, Bot, HelpCircle } from 'lucide-react'
 
 const SUGGESTED_QUESTIONS = [
   'What is the biggest risk?',
@@ -12,15 +12,15 @@ const SUGGESTED_QUESTIONS = [
 
 const DEMO_ANSWERS = {
   'What is the biggest risk?':
-    'The primary risk for this site is the moderate concentration of competing retail pharmacies along the main boulevard (3 within 500m), which slightly dampens market share capture.',
+    'The main risk is competition: three pharmacies are mapped within 500 m. The map misses small shops, so count them on site before you decide.',
   'How strong is the competition?':
-    'Competition score is 74/100. While there are 3 existing pharmacies, none are directly adjacent, and high patient outflow from nearby hospitals creates strong net demand.',
+    'The competition score is 74/100. Three pharmacies are mapped nearby, but none is next door, and three hospitals within 800 m bring demand.',
   'Why is accessibility high?':
-    'Accessibility is 91/100 due to direct frontage on a 6-lane arterial road, dual transit bus stops within 180m, and dedicated turn lanes.',
+    'Accessibility is 91/100. A primary road runs about 60 m away, two bus stops lie within 180 m, and the street network around the site is dense.',
   'Would Location B be better?':
-    'Location B (Navrangpura) scores 76/100. While foot traffic is comparable, Location A has 2.4x higher healthcare catchment density, making Location A superior for a Pharmacy.',
+    'Location B scores 76/100, eight points less. It has fewer hospitals nearby and more pharmacies. If its rent is much lower, it can still be the better choice.',
   'What should I investigate before opening here?':
-    'We recommend verifying peak-hour parking availability, local signage zoning permissions, and negotiating lease terms reflecting the strong hospital traffic.',
+    'Rent, footfall at different hours, parking, permits, and pharmacies that are missing from the map. Obrix does not measure these.',
 }
 
 export default function AskObrixSection() {
@@ -32,7 +32,7 @@ export default function AskObrixSection() {
 
   const handleSelectQuestion = (q) => {
     setActiveQuestion(q)
-    setActiveAnswer(DEMO_ANSWERS[q] || 'Obrix AI analyzes real-time geospatial layers to evaluate market dynamics, competitor positioning, and accessibility factors for your site.')
+    setActiveAnswer(DEMO_ANSWERS[q])
   }
 
   return (
@@ -69,7 +69,7 @@ export default function AskObrixSection() {
                   Ask Obrix Assistant
                 </span>
                 <span className="text-[10px] font-mono text-[#8A94A3]">
-                  CONTEXT: Satellite, Ahmedabad (Pharmacy · Score 84)
+                  Example conversation: pharmacy, score 84
                 </span>
               </div>
             </div>
@@ -101,11 +101,6 @@ export default function AskObrixSection() {
                 <Bot className="w-4 h-4" />
               </div>
               <div className="bg-[#1E293B] border border-white/10 text-slate-100 p-4 rounded-2xl rounded-tl-none max-w-xl text-sm font-sans space-y-2 shadow-md">
-                <div className="flex items-center gap-2 text-xs font-mono text-[#315CF5] font-semibold">
-                  <span>OBRIX GEOSPATIAL REASONING</span>
-                  <span>·</span>
-                  <span>CONFIDENCE 96%</span>
-                </div>
                 <p className="leading-relaxed text-slate-200">{activeAnswer}</p>
               </div>
             </div>
@@ -115,7 +110,7 @@ export default function AskObrixSection() {
           <div className="p-4 bg-[#0B1120] border-t border-white/10 space-y-3">
             <div className="flex items-center gap-2 text-xs font-mono text-[#8A94A3]">
               <HelpCircle className="w-3.5 h-3.5 text-[#315CF5]" />
-              <span>CLICK TO ASK CONTEXTUAL QUESTION:</span>
+              <span>Choose a question to see an example answer</span>
             </div>
 
             <div className="flex flex-wrap gap-2">
@@ -139,7 +134,7 @@ export default function AskObrixSection() {
         {/* Bottom CTA Banner */}
         <div className="text-center pt-4 space-y-4">
           <p className="text-xs font-mono text-[#8A94A3]">
-            No popups required. Deeply integrated with every site feasibility report.
+            The assistant answers from the measured data of your analysis.
           </p>
 
           <button

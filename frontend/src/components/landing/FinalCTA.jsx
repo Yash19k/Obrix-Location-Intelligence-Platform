@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom'
-import { ArrowRight, Compass, MapPin } from 'lucide-react'
+import { ArrowRight, Compass } from 'lucide-react'
 
 export default function FinalCTA() {
   const navigate = useNavigate()

@@ -1,10 +1,12 @@
 import { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Compass, ArrowRight } from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
+import useAuthStore from '@/store/authStore'
 
 export default function LandingNavbar() {
   const [scrolled, setScrolled] = useState(false)
   const navigate = useNavigate()
+  const signedIn = useAuthStore((s) => Boolean(s.user))
 
   useEffect(() => {
     const handleScroll = () => {
@@ -78,11 +80,11 @@ export default function LandingNavbar() {
         {/* RIGHT: Actions */}
         <div className="flex items-center gap-3">
           <Link
-            to="/auth/login"
+            to={signedIn ? '/dashboard' : '/auth/login'}
             id="nav-signin-link"
             className="text-xs sm:text-sm font-semibold text-[#5D6675] hover:text-[#08111F] px-3 py-1.5 transition-colors"
           >
-            Sign In
+            {signedIn ? 'Open dashboard' : 'Sign In'}
           </Link>
           <button
             onClick={() => navigate('/analyze')}

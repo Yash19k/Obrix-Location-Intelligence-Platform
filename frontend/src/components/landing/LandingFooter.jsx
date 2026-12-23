@@ -1,5 +1,4 @@
 import { Link } from 'react-router-dom'
-import { Compass } from 'lucide-react'
 
 export default function LandingFooter() {
   const scrollToSection = (id) => {

@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom'
-import { FileText, Download, CheckCircle2, ArrowRight, Compass, Shield } from 'lucide-react'
+import { FileText, Download, CheckCircle2, Compass } from 'lucide-react'
 
 export default function ReportsSection() {
   const navigate = useNavigate()
@@ -20,7 +20,7 @@ export default function ReportsSection() {
           </h2>
 
           <p className="text-base sm:text-lg text-[#5D6675] font-sans">
-            Generate executive site feasibility reports structured for stakeholders, investors, and location committees.
+            Get a written report about any place you analyzed, and print it or save it as PDF.
           </p>
         </div>
 
@@ -35,7 +35,7 @@ export default function ReportsSection() {
                 </div>
                 <div>
                   <span className="text-xs font-mono font-semibold text-[#8A94A3] block">
-                    OBRIX EXECUTIVE REPORT · REF-2026-042
+                    Example report
                   </span>
                   <h3 className="text-xl font-extrabold text-[#08111F] font-sans">
                     Commercial Location Feasibility Study
@@ -65,7 +65,7 @@ export default function ReportsSection() {
                 <span className="text-[11px] font-mono text-[#315CF5] font-bold">SECTION 01</span>
                 <h4 className="font-bold text-[#08111F]">1. Executive Summary</h4>
                 <p className="text-xs text-[#5D6675]">
-                  Overview of site evaluation score (84/100), key feasibility drivers, and investment thesis.
+                  The score, what drives it, and a clear recommendation.
                 </p>
               </div>
 
@@ -73,7 +73,7 @@ export default function ReportsSection() {
                 <span className="text-[11px] font-mono text-[#315CF5] font-bold">SECTION 02</span>
                 <h4 className="font-bold text-[#08111F]">2. Location & Infrastructure</h4>
                 <p className="text-xs text-[#5D6675]">
-                  Road hierarchy, arterial accessibility (91/100), nearby transit, and parking capacity analysis.
+                  Roads, public transport, and the institutions around the site.
                 </p>
               </div>
 
@@ -81,7 +81,7 @@ export default function ReportsSection() {
                 <span className="text-[11px] font-mono text-[#315CF5] font-bold">SECTION 03</span>
                 <h4 className="font-bold text-[#08111F]">3. Competition & Catchment</h4>
                 <p className="text-xs text-[#5D6675]">
-                  Detailed spatial mapping of 3 competing facilities within 1000m radius and catchment volume.
+                  Mapped competitors with their distance, and who lives and works nearby.
                 </p>
               </div>
 
@@ -89,7 +89,7 @@ export default function ReportsSection() {
                 <span className="text-[11px] font-mono text-[#315CF5] font-bold">SECTION 04</span>
                 <h4 className="font-bold text-[#08111F]">4. SWOT & Final Verdict</h4>
                 <p className="text-xs text-[#5D6675]">
-                  Strengths, Weaknesses, Opportunities, Threats and final site acquisition recommendation.
+                  Strengths, weaknesses, opportunities, threats, and what to check next.
                 </p>
               </div>
             </div>
@@ -98,9 +98,9 @@ export default function ReportsSection() {
             <div className="p-4 bg-[#E7F7E9] border border-[#43B96B]/30 rounded-xl flex items-center justify-between text-xs font-sans text-[#08111F]">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-[#43B96B]" />
-                <span><strong>Verdict:</strong> Approved for commercial site acquisition.</span>
+                <span><strong>Grade A:</strong> worth pursuing. Visit the site and verify rent, footfall and competitors.</span>
               </div>
-              <span className="font-mono text-[#43B96B] font-bold">FEASIBILITY PASS</span>
+              <span className="font-mono text-[#43B96B] font-bold">84/100</span>
             </div>
           </div>
         </div>

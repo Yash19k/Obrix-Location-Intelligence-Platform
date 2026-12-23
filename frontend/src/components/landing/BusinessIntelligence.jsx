@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { MapPin, Crosshair, Sparkles, Building2, Store, Coffee, ShoppingBag, BookOpen } from 'lucide-react'
+import { MapPin, Store, Coffee, ShoppingBag, BookOpen } from 'lucide-react'
 
 const BUSINESS_TYPES = [
   {
@@ -71,7 +71,7 @@ export default function BusinessIntelligence() {
           </h2>
 
           <p className="text-base sm:text-lg text-[#5D6675] font-sans">
-            Obrix evaluates surrounding features differently based on what you're planning to open.
+            Obrix weighs the surroundings differently for each business. The scores below are examples.
           </p>
         </div>
 
