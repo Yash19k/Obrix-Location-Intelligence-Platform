@@ -1,112 +1,97 @@
 """Views for the AI application module."""
 
 import logging
-import traceback
-from rest_framework import permissions, status, views, generics
+import uuid
+
+from django.db import transaction
+from rest_framework import generics, permissions, status, views
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 
+from apps.analysis.models import AnalysisRequest
 from apps.reports.models import Report
 from apps.reports.serializers import ReportSerializer
-from apps.analysis.models import AnalysisRequest
+from core.throttles import AIThrottle
+
 from .models import AIConversation, AIMessage
 from .serializers import (
-    GenerateReportRequestSerializer,
     AIChatRequestSerializer,
     AIConversationSerializer,
     AIMessageSerializer,
+    GenerateReportRequestSerializer,
 )
-from .services.report_generator import ReportGenerator
+from .services.analysis_data import compact, compact_context, from_request
+from .services.domain_guard_service import DomainGuardService
 from .services.groq_service import GroqService
 from .services.prompt_builder import PromptBuilder
-from .services.domain_guard_service import DomainGuardService
+from .services.report_generator import ReportGenerator
 
 logger = logging.getLogger(__name__)
+
+UNAVAILABLE = "Obrix AI is temporarily unavailable. Your location analysis is still available."
+
+
+def _stored_analysis(user, analysis_id) -> dict:
+    analysis = AnalysisRequest.objects.select_related("result").filter(id=analysis_id, user=user).first()
+    if analysis is None:
+        raise NotFound("Analysis not found.")
+    if not hasattr(analysis, "result"):
+        raise ValidationError("This analysis has no result, so there is nothing to report on.")
+    return from_request(analysis)
+
+
+def _with_stored_facts(user, context: dict) -> dict:
+    """The browser may only hold a summary; our stored analysis has all the facts."""
+    def full(analysis):
+        try:
+            uuid.UUID(analysis.get("id") or "")
+        except ValueError:
+            return analysis
+        stored = AnalysisRequest.objects.select_related("result").filter(
+            id=analysis["id"], user=user, result__isnull=False).first()
+        return from_request(stored) if stored else analysis
+
+    if "primaryResult" in context:
+        return {key: full(value) for key, value in context.items()}
+    return full(context) if context else context
 
 
 class GenerateReportView(views.APIView):
     """
     POST /api/v1/ai/report/
-    Generates a 13-section business consulting report, persists it to DB,
-    and returns full report payload.
+    Writes and stores a report. ``analysis_request_id`` is preferred: the facts
+    then come from our database and not from the browser.
     """
     permission_classes = (permissions.IsAuthenticated,)
 
+    def get_throttles(self):
+        return super().get_throttles() + [AIThrottle()]
+
     def post(self, request, *args, **kwargs):
-        logger.info("[AI View] Received POST /api/v1/ai/report/ request.")
-        
         serializer = GenerateReportRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        analysis_id = serializer.validated_data.get("analysis_request_id")
+        analysis = (_stored_analysis(request.user, analysis_id) if analysis_id
+                    else compact(serializer.validated_data["analysis_data"]))
+        lat, lon = analysis["latitude"], analysis["longitude"]
+        if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValidationError("The analysis has no valid coordinates.")
+        if analysis["site_readiness_score"] is None:
+            raise ValidationError("The analysis has no score.")
 
-        req_id = serializer.validated_data.get("analysis_request_id")
-        analysis_data = serializer.validated_data.get("analysis_data")
-
-        if req_id:
-            logger.info(f"[AI View] Loading analysis data from request ID: {req_id}")
-            try:
-                analysis_obj = AnalysisRequest.objects.get(id=req_id, user=request.user)
-                res_obj = getattr(analysis_obj, "result", None)
-                score = res_obj.site_readiness_score if res_obj else 65.0
-                analysis_data = {
-                    "latitude": float(analysis_obj.latitude),
-                    "longitude": float(analysis_obj.longitude),
-                    "business_type": analysis_obj.business_type,
-                    "radius_m": analysis_obj.radius_m,
-                    "result": res_obj.raw_factors if res_obj else {},
-                    "site_readiness_score": score,
-                }
-            except AnalysisRequest.DoesNotExist:
-                logger.error(f"[AI View] Analysis request {req_id} not found.")
-                return Response({"error": "Analysis request not found."}, status=status.HTTP_404_NOT_FOUND)
-
-        # Generate full 13-section report
-        try:
-            logger.info("[AI View] Invoking ReportGenerator...")
-            ai_report_json = ReportGenerator.generate_full_report(analysis_data)
-            logger.info("[AI View] ReportGenerator completed successfully.")
-        except ValueError as ve:
-            # Catch specific ValueErrors (e.g. Groq key not configured)
-            err_msg = str(ve)
-            logger.error(f"[AI View] Validation error during report generation: {err_msg}")
-            return Response({"error": err_msg}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            err_msg = str(e)
-            logger.error(f"[AI View] Exception occurred during Groq API consulting: {err_msg}")
-            logger.error(traceback.format_exc())
-            return Response(
-                {"error": f"Failed to generate report from Groq API. Reason: {err_msg}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-
-        # Extract meta for Report model
-        lat = float(analysis_data.get("latitude") or 23.0225)
-        lon = float(analysis_data.get("longitude") or 72.5714)
-        biz_type = analysis_data.get("business_type") or "retail"
-        res_data = analysis_data.get("result") or analysis_data
-        score = float(res_data.get("site_readiness_score") or analysis_data.get("site_readiness_score") or 65.0)
-
-        # Create persistent Report record in DB
-        try:
-            logger.info(f"[AI View] Saving generated report to database: {biz_type} at ({lat}, {lon})")
-            report_obj = Report.objects.create(
-                user=request.user,
-                title=f"AI Consulting Report: {biz_type.upper()} ({lat:.3f}, {lon:.3f})",
-                business_type=biz_type,
-                latitude=lat,
-                longitude=lon,
-                score=score,
-                analysis_json=analysis_data,
-                ai_report_json=ai_report_json,
-            )
-            logger.info(f"[AI View] Saved Report ID {report_obj.id} to DB successfully.")
-        except Exception as e:
-            logger.error(f"[AI View] Failed to save Report to database: {str(e)}")
-            logger.error(traceback.format_exc())
-            return Response(
-                {"error": f"Failed to save generated report. Reason: {str(e)}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-
-        return Response(ReportSerializer(report_obj).data, status=status.HTTP_201_CREATED)
+        business = analysis["business_type"] or "business"
+        report = Report.objects.create(
+            user=request.user,
+            title=f"AI Consulting Report: {business.title()} ({lat:.3f}, {lon:.3f})",
+            business_type=business,
+            latitude=round(lat, 6),
+            longitude=round(lon, 6),
+            score=analysis["site_readiness_score"],
+            analysis_json=analysis,
+            ai_report_json=ReportGenerator.generate_full_report(analysis),
+            request_ids=[analysis_id] if analysis_id else [],
+        )
+        return Response(ReportSerializer(report).data, status=status.HTTP_201_CREATED)
 
 
 class ConversationListCreateView(generics.ListCreateAPIView):
@@ -153,127 +138,67 @@ class ConversationMessagesView(generics.ListAPIView):
 class ChatView(views.APIView):
     """
     POST /api/v1/ai/chat/
-    Conversational AI Location Consultant endpoint.
-    Maintains persistent AIConversation/AIMessage records in PostgreSQL if conversation_id is supplied or created.
-    Runs DomainGuardService to strictly reject off-topic questions.
+    Answers a question, optionally about an analysis or a comparison, and stores
+    both sides of the conversation. Nothing is stored when the model fails, so a
+    retry does not leave empty or duplicated conversations behind.
     """
     permission_classes = (permissions.IsAuthenticated,)
 
+    def get_throttles(self):
+        return super().get_throttles() + [AIThrottle()]
+
     def post(self, request, *args, **kwargs):
-        logger.info("[AI Chat View] Received POST /api/v1/ai/chat/ request.")
-        
         serializer = AIChatRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        message = data["message"].strip()
+        context_type = data["context_type"]
+        context = _with_stored_facts(request.user, compact_context(data.get("analysis_context")))
 
-        user_message = serializer.validated_data["message"].strip()
-        conv_id = serializer.validated_data.get("conversation_id")
-        context_type = serializer.validated_data.get("context_type", "general")
-        analysis_context = serializer.validated_data.get("analysis_context") or {}
-        incoming_history = serializer.validated_data.get("conversation_history") or []
+        conversation, history = None, []
+        if data.get("conversation_id"):
+            conversation = AIConversation.objects.filter(id=data["conversation_id"], user=request.user).first()
+            if conversation is None:
+                raise NotFound("Conversation not found.")
+            if conversation.analysis_context:
+                context_type = conversation.context_type
+                context = compact_context(conversation.analysis_context)
+            recent = conversation.messages.order_by("-created_at").values("role", "content")[:10]
+            history = [dict(m) for m in reversed(recent)]
+        if not history:
+            history = self._from_browser(data.get("conversation_history"))
 
-        # Find or create conversation record
-        conversation = None
-        if conv_id:
+        relevant, answer = DomainGuardService.check_relevance(message)
+        if relevant:
             try:
-                conversation = AIConversation.objects.get(id=conv_id, user=request.user)
-                if analysis_context and not conversation.analysis_context:
-                    conversation.analysis_context = analysis_context
-                    conversation.save(update_fields=['analysis_context', 'updated_at'])
-                context_type = conversation.context_type or context_type
-                analysis_context = conversation.analysis_context or analysis_context
-            except AIConversation.DoesNotExist:
-                return Response({"error": "Conversation not found."}, status=status.HTTP_404_NOT_FOUND)
-        else:
-            title = PromptBuilder.generate_auto_title(user_message)
-            conversation = AIConversation.objects.create(
-                user=request.user,
-                title=title,
-                context_type=context_type,
-                analysis_context=analysis_context or {},
-            )
+                answer = GroqService.chat_completion(
+                    messages=[*history, {"role": "user", "content": message}],
+                    system_prompt=PromptBuilder.build_chat_system_prompt(context_type, context))
+            except Exception as exc:
+                logger.error("Chat failed: %s", exc)
+                return Response({"error": UNAVAILABLE, "message": UNAVAILABLE, "code": "ai_unavailable"},
+                                status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
-        # Retrieve existing DB messages for history context
-        existing_msgs = list(conversation.messages.all().order_by('created_at'))
-        history_list = []
-        for m in existing_msgs:
-            history_list.append({"role": m.role, "content": m.content})
-        
-        if not history_list and incoming_history:
-            history_list = incoming_history
-
-        # 1. Run DomainGuard check
-        is_relevant, refusal_text = DomainGuardService.check_relevance(
-            message=user_message,
-            history=history_list,
-            context_type=context_type,
-            analysis_context=analysis_context,
-        )
-
-        if not is_relevant:
-            # Save off-topic turn to conversation history
-            AIMessage.objects.create(conversation=conversation, role="user", content=user_message)
-            AIMessage.objects.create(conversation=conversation, role="assistant", content=refusal_text)
-            conversation.save(update_fields=['updated_at'])
-
-            return Response({
-                "answer": refusal_text,
-                "conversation_id": str(conversation.id),
-                "title": conversation.title,
-            }, status=status.HTTP_200_OK)
-
-        # 2. Format LLM conversation prompt
-        formatted_messages = []
-        context_prompt = PromptBuilder.build_chat_context_prompt(context_type, analysis_context) if analysis_context else ""
-
-        # Limit recent history to last 10 turns
-        recent_history = history_list[-10:] if len(history_list) > 10 else history_list
-        for item in recent_history:
-            role = item.get("role") or ("user" if item.get("isUser") else "assistant")
-            content = item.get("content") or item.get("text") or ""
-            if role in ("user", "assistant") and content:
-                formatted_messages.append({"role": role, "content": content})
-
-        if not formatted_messages:
-            first_turn_text = f"{context_prompt}\n\nUSER QUESTION: {user_message}" if context_prompt else user_message
-            formatted_messages.append({"role": "user", "content": first_turn_text})
-        else:
-            if context_prompt:
-                formatted_messages[0]["content"] = f"{context_prompt}\n\n{formatted_messages[0]['content']}"
-            formatted_messages.append({"role": "user", "content": user_message})
-
-        system_prompt = PromptBuilder.build_chat_system_prompt()
-
-        try:
-            answer = GroqService.chat_completion(
-                messages=formatted_messages,
-                system_prompt=system_prompt,
-                timeout_sec=20,
-            )
-
-            # Update conversation title if still generic
-            if conversation.title in ["New Conversation", "Location Intelligence Chat"] and len(history_list) == 0:
-                conversation.title = PromptBuilder.generate_auto_title(user_message)
-
-            # Persist messages to DB
-            AIMessage.objects.create(conversation=conversation, role="user", content=user_message)
+        with transaction.atomic():
+            if conversation is None:
+                conversation = AIConversation.objects.create(
+                    user=request.user, title=PromptBuilder.generate_auto_title(message),
+                    context_type=context_type, analysis_context=context)
+            elif conversation.title == "New Conversation":
+                conversation.title = PromptBuilder.generate_auto_title(message)
+            if context and not conversation.analysis_context:
+                conversation.analysis_context, conversation.context_type = context, context_type
+            AIMessage.objects.create(conversation=conversation, role="user", content=message)
             AIMessage.objects.create(conversation=conversation, role="assistant", content=answer)
-            conversation.save(update_fields=['title', 'updated_at'])
+            conversation.save()
+        return Response({"answer": answer, "conversation_id": str(conversation.id), "title": conversation.title})
 
-            return Response({
-                "answer": answer,
-                "conversation_id": str(conversation.id),
-                "title": conversation.title,
-            }, status=status.HTTP_200_OK)
-
-        except ValueError as ve:
-            logger.error(f"[AI Chat View] Validation / Config Error: {str(ve)}")
-            return Response(
-                {"error": "Obrix AI is temporarily unavailable. Your location analysis is still available."},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
-        except Exception as e:
-            logger.error(f"[AI Chat View] Chat completion error: {str(e)}", exc_info=True)
-            return Response(
-                {"error": "Obrix AI is temporarily unavailable. Your location analysis is still available."},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
+    @staticmethod
+    def _from_browser(items) -> list[dict]:
+        history = []
+        for item in (items or [])[-10:]:
+            role = item.get("role") or ("user" if item.get("isUser") else "assistant")
+            content = item.get("content") or item.get("text")
+            if role in ("user", "assistant") and isinstance(content, str) and content.strip():
+                history.append({"role": role, "content": content[:3000]})
+        return history
