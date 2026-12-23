@@ -6,266 +6,129 @@
 
 **AI-powered geospatial analytics and multi-factor decision engine for smarter commercial site selection.**
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-obrix--frontend.onrender.com-46E3B7?style=flat-square&logo=render&logoColor=black)](https://obrix-frontend.onrender.com/)
 [![Django](https://img.shields.io/badge/Django-6.0-092E20?style=flat-square&logo=django&logoColor=white)](https://www.djangoproject.com/)
 [![React](https://img.shields.io/badge/React-18.3-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
 [![PostGIS](https://img.shields.io/badge/PostGIS-3.4%20%2F%203.6-336791?style=flat-square&logo=postgresql&logoColor=white)](https://postgis.net/)
-[![Groq AI](https://img.shields.io/badge/Groq%20AI-Llama%20%2F%20GPT--OSS-F55036?style=flat-square&logo=openai&logoColor=white)](https://groq.com/)
 [![Vite](https://img.shields.io/badge/Vite-5.4-646CFF?style=flat-square&logo=vite&logoColor=white)](https://vitejs.dev/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind-3.4-38B2AC?style=flat-square&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 
 <br />
 
-🚀 **Live Demo:** [https://obrix-frontend.onrender.com/](https://obrix-frontend.onrender.com/)
+🚀 **Live:** [https://obrix-13-205-178-107.sslip.io](https://obrix-13-205-178-107.sslip.io)
 
 </div>
 
 ---
 
-## 🌐 Live Demo
+## 📌 What it does
 
-The latest build of Obrix is deployed and accessible on Render:
+Pick a place on the map and a business type. Obrix measures what is around that place, scores it from 0 to 100 and explains the score.
 
-🔗 **[https://obrix-frontend.onrender.com/](https://obrix-frontend.onrender.com/)**
+- **Analyze**: score for a pharmacy, cafe, stationery shop or grocery, with the reasons, nearby places and competitors.
+- **Compare**: two places side by side. Differences under 3 points are shown as too close to call.
+- **Ask Obrix**: a chat about the analysed place, using the stored measurements.
+- **Reports**: a written report you can print or save as PDF.
+- **Saved locations** and a dashboard of earlier analyses.
 
----
-
-## 📌 Overview
-
-**Obrix** is an enterprise-grade location intelligence and site-selection analytics platform. By combining real-time **OpenStreetMap (OSM)** geospatial data, **GeoDjango / PostGIS** spatial computations, mathematical multi-factor scoring matrices, and **Groq-powered Generative AI**, Obrix empowers entrepreneurs, commercial real estate analysts, and retail chains to evaluate prospective business locations with deep data-driven confidence.
-
----
-
-## ✨ Key Features
-
-- 🗺️ **Interactive GIS Map Experience**: High-performance interactive map built on Leaflet and CartoDB Dark Matter / Positron layers with precise coordinate picking, radius rings, and Nominatim forward/reverse geocoding.
-- ⚡ **Multi-Factor Scoring Engine**: Domain-tuned mathematical scoring models for diverse business categories (**Pharmacy**, **Cafe / Restaurant**, **Stationery / Bookstore**, **Grocery / Supermarket**) with distance decay bands, competition density penalties, and customizable weight configurations.
-- 🤖 **Ask Obrix (AI Location Copilot)**: Groq-accelerated LLM reasoning engine providing instant spatial SWOT analysis, demographic catchment breakdown, competitive viability assessments, and conversational Q&A.
-- 📊 **Executive Analytics & Visualizations**: Interactive score breakdown radars, competitor proximity maps, commercial anchor counts, and foot traffic proxies powered by Recharts and Three.js.
-- 📁 **Saved Locations & Comparison**: Bookmark, categorize, and compare multiple sites side-by-side to prioritize high-potential retail locations.
-- 📑 **Exportable Reports**: Generate detailed site suitability reports ready for executive stakeholder presentations.
-- 🔐 **Secure JWT Authentication**: Role-aware access control with SimpleJWT token lifecycle, refresh rotations, and protected workspace routes.
+**What it does not know:** rent, footfall, income and prices. Shops missing from OpenStreetMap are missing here too, and in India many small shops are. "No competitors mapped" is not the same as "no competitors". Always visit a site before deciding.
 
 ---
 
-## 🏗️ System Architecture
+## 🏗️ How it works
 
 ```mermaid
-graph TD
-    subgraph Frontend ["Frontend (React 18 + Vite)"]
-        UI["Tailwind UI & Visualizations (Recharts / Three.js)"]
-        Map["Interactive Map (React-Leaflet / CartoDB)"]
-        State["State Management (Zustand)"]
-        Services["Axios API Client + Interceptors"]
-    end
-
-    subgraph Backend ["Backend (GeoDjango + PostGIS)"]
-        API["Django REST Framework + SimpleJWT"]
-        Collector["Spatial Feature Collector & Caching Layer"]
-        Engine["Weighted Scoring Engine (Decay Bands)"]
-        AIService["Groq AI Intelligence Service"]
-        DB[("PostgreSQL 16/18 + PostGIS 3.4/3.6")]
-    end
-
-    subgraph External ["External Services"]
-        Overpass["OpenStreetMap Overpass QL API"]
-        Nominatim["Nominatim Geocoding Service"]
-        Groq["Groq Cloud LLM Inference"]
-    end
-
-    UI --> State
-    Map --> State
-    State --> Services
-    Services -- "HTTPS / JWT" --> API
-    Map -.-> Nominatim
-
-    API --> Collector
-    API --> AIService
-    Collector --> Engine
-    Collector -- "Overpass QL" --> Overpass
-    AIService -- "Prompt & Context" --> Groq
-    Engine --> DB
-    API --> DB
+graph LR
+    Browser["React app"] -->|HTTPS| Caddy
+    Caddy --> Django["Django API"]
+    Django --> DB[("PostgreSQL + PostGIS<br/>users, analyses, map data, cache")]
+    Django -->|places outside the stored area| Overpass["Overpass API"]
+    Django -->|place search| Photon["Photon / Nominatim"]
+    Django -->|reports, chat| Groq
 ```
 
----
+1. **Map data.** The Ahmedabad and Gandhinagar area (83,689 features) is stored in the database, so analyses there need no outside service. Other places are read live from OpenStreetMap through several Overpass servers and then cached. If none answers, the user sees an error with a retry button, never an invented score.
+2. **Score.** `backend/intelligence/scoring` turns distances and counts into factor scores and weighs them per business type (`business_profiles.py`). No AI is involved in the score.
+3. **AI.** Groq writes the report and answers questions from the stored facts. The grade is calculated, not chosen by the model.
 
-## 🛠️ Tech Stack
-
-| Layer | Technologies |
+| Layer | Used |
 |---|---|
-| **Frontend** | React 18, Vite 5, Tailwind CSS, React Router v6, React-Leaflet, Zustand 5, Recharts, Three.js / React Three Fiber, Lucide Icons |
-| **Backend** | Python 3.11+, Django 6.0, Django REST Framework (DRF), SimpleJWT, GeoDjango (`django.contrib.gis`), django-cors-headers |
-| **Database & GIS** | PostgreSQL 16/18 with PostGIS 3.4/3.6, GeoPandas, Shapely, NumPy, Pandas |
-| **AI & LLM** | Groq SDK (`openai/gpt-oss-120b`, `llama-3.3-70b-versatile`) |
-| **External APIs** | OpenStreetMap (Overpass API), Nominatim Geocoding |
-| **DevOps & Tooling** | Docker, Docker Compose, Redis (Celery broker ready), Pytest |
+| Frontend | React 18, Vite, Tailwind CSS, Leaflet, Zustand, Three.js (landing page only) |
+| Backend | Python 3.12+, Django 6, Django REST Framework, SimpleJWT, GeoDjango |
+| Data | PostgreSQL 16+ with PostGIS 3, also used as the cache |
+| AI | Groq: `openai/gpt-oss-120b`, falls back to `openai/gpt-oss-20b` |
+| Hosting | AWS EC2 (ARM), Caddy, S3, Systems Manager, CloudFormation |
 
 ---
 
 ## 📂 Project Structure
 
 ```
-obrix/
-├── backend/                      # GeoDjango API & Intelligence Service
-│   ├── apps/
-│   │   ├── accounts/             # Authentication & User Profile Management
-│   │   ├── ai/                   # Groq AI Reports, Copilot Chat & Conversations
-│   │   ├── analysis/             # Location Analysis Models, Views & Serializers
-│   │   ├── locations/            # Saved Locations & Spatial Bookmarks
-│   │   └── reports/              # Site Evaluation Reports
-│   ├── config/
-│   │   ├── settings/             # base.py, development.py, production.py
-│   │   ├── urls.py               # Root API Routing (/api/v1/)
-│   │   └── wsgi.py / asgi.py
-│   ├── core/                     # Common Base Models, Exceptions & Middleware
-│   ├── intelligence/             # Core Geospatial & Scoring Algorithms
-│   │   ├── osm/                  # Overpass Client & GeoJSON Parser
-│   │   ├── scoring/              # Business Profiles, Weighting & Decay Bands
-│   │   └── spatial/              # Buffer Calculations & Spatial Indexing
-│   ├── requirements/             # base.txt, development.txt, production.txt
-│   ├── Dockerfile
-│   └── manage.py
-├── frontend/                     # React 18 Single-Page Application
-│   ├── src/
-│   │   ├── components/           # Map, UI, Layout, Analytics & Visualizations
-│   │   ├── pages/                # Landing, Auth, Dashboard, Analyze, Results, AskObrix, Reports, Saved
-│   │   ├── router/               # React Router v6 with Auth Guards & Error Boundaries
-│   │   ├── services/             # Axios API Service Layer
-│   │   ├── store/                # Zustand State Stores (auth, map, analysis, ai)
-│   │   └── styles/               # Tailwind CSS Base & Theme Definitions
-│   ├── Dockerfile
-│   └── package.json
-├── docker-compose.yml            # Multi-container orchestration (DB, Redis, Backend, Frontend)
-└── README.md
+backend/
+  apps/            accounts, analysis, locations, reports, ai
+  config/          settings (base, development, test, production) and URLs
+  core/            errors, rate limits, paging
+  intelligence/    geo/ collects map data, scoring/ calculates scores
+  data/seed/       stored map data for Ahmedabad and Gandhinagar
+  tests/
+frontend/src/      pages, components, store, services, lib
+deploy/
+  stack.yaml       AWS resources: server, storage, alarm, budget
+  release.sh       build, upload, install, roll back
+  server/          what runs on the server
 ```
 
 ---
 
-## 🚀 Getting Started
+## 🚀 Run it on your computer
 
-### Prerequisites
+**With Docker:** `docker compose up --build`, then open http://localhost:5173. Put `GROQ_API_KEY=...` in a `.env` file next to `docker-compose.yml` for reports and chat.
 
-- **Docker & Docker Compose** (Recommended), or:
-- **Node.js 18+** & **npm**
-- **Python 3.11+**
-- **PostgreSQL 16+** with **PostGIS** extension installed
-
----
-
-### Option A: Running with Docker (Recommended)
-
-1. **Clone the repository**:
-   ```bash
-   git clone https://github.com/Yash19k/Obrix-Location-Intelligence-Platform.git
-   cd Obrix-Location-Intelligence-Platform
-   ```
-
-2. **Configure environment variables**:
-   ```bash
-   cp backend/.env.example backend/.env
-   cp frontend/.env.example frontend/.env
-   ```
-   > Edit `backend/.env` to supply your `SECRET_KEY` and optionally your `GROQ_API_KEY`.
-
-3. **Start the complete stack**:
-   ```bash
-   docker compose up --build
-   ```
-
-4. **Access the application**:
-   - **Frontend UI**: [http://localhost:5173](http://localhost:5173)
-   - **Backend API**: [http://localhost:8000/api/v1/](http://localhost:8000/api/v1/)
-   - **Django Admin**: [http://localhost:8000/admin/](http://localhost:8000/admin/)
-   - **Health Check**: [http://localhost:8000/health/](http://localhost:8000/health/)
-
-5. **Create a superuser**:
-   ```bash
-   docker compose exec backend python manage.py createsuperuser
-   ```
-
----
-
-### Option B: Local Manual Setup
-
-#### 1. Backend Setup
+**Without Docker** you need Node.js 20+, Python 3.12+ and PostgreSQL 16+ with PostGIS.
 
 ```bash
 cd backend
-
-# Create and activate virtual environment
 python -m venv .venv
-# On Windows:
-.venv\Scripts\activate
-# On Linux/macOS:
-source .venv/bin/activate
-
-# Install dependencies
-pip install -r requirements/development.txt
-
-# Configure environment
-cp .env.example .env
-# Edit .env with your local PostgreSQL/PostGIS credentials & Groq API key
-
-# Run database migrations
+.venv/Scripts/activate            # Linux and macOS: source .venv/bin/activate
+pip install -r requirements/development.txt -c requirements/constraints.txt
+cp .env.example .env              # fill in SECRET_KEY and the database login
 python manage.py migrate
-
-# (Optional) Seed initial weight presets or test data
+python manage.py createcachetable
+python manage.py load_osm_seed
 python manage.py runserver
 ```
 
-> **Windows Note for GeoDjango**: If PostGIS libraries (`gdal.dll` / `geos_c.dll`) are not detected automatically, ensure your PostgreSQL `bin` directory is added to system `PATH` or configured in settings.
-
-#### 2. Frontend Setup
-
 ```bash
 cd frontend
-
-# Install Node dependencies
 npm install
-
-# Configure environment
-cp .env.example .env
-
-# Start Vite development server
-npm run dev
+npm run dev                       # http://localhost:5173, passes /api to port 8000
 ```
+
+All settings are explained in `backend/.env.example`.
 
 ---
 
-## ⚙️ Environment Configuration
+## ☁️ Deploy to AWS
 
-### Backend (`backend/.env`)
+The live site runs in `ap-south-1` as the CloudFormation stack `obrix`.
 
-| Variable | Default | Description |
-|---|---|---|
-| `DJANGO_SETTINGS_MODULE` | `config.settings.development` | Active settings module |
-| `SECRET_KEY` | *(Required)* | Django cryptographic signing key |
-| `DEBUG` | `True` | Debug mode toggle |
-| `ALLOWED_HOSTS` | `localhost,127.0.0.1` | Allowed HTTP host headers |
-| `DB_NAME` | `obrix_db` | PostgreSQL database name |
-| `DB_USER` | `postgres` | PostgreSQL username |
-| `DB_PASSWORD` | *(Required in prod)* | PostgreSQL password |
-| `DB_HOST` | `localhost` | PostgreSQL host |
-| `DB_PORT` | `5432` | PostgreSQL port |
-| `CORS_ALLOWED_ORIGINS` | `http://localhost:5173` | Allowed CORS origins for frontend |
-| `GROQ_API_KEY` | `""` | Groq Cloud API key for AI Copilot & Reports |
-| `GROQ_MODEL` | `openai/gpt-oss-120b` | LLM model for AI insights |
-| `REDIS_URL` | `redis://localhost:6379/0` | Redis connection URL |
-| `OSM_DATA_SOURCE` | `overpass` | OpenStreetMap source (`overpass` or `local`) |
+```bash
+deploy/release.sh                          # build and release; goes back by itself if unhealthy
+deploy/release.sh --rollback               # return to the previous release
+deploy/release.sh --run "journalctl -u obrix -n 50 --no-pager"   # look at the server
+```
 
-### Frontend (`frontend/.env`)
-
-| Variable | Default | Description |
-|---|---|---|
-| `VITE_API_BASE_URL` | `http://localhost:8000/api/v1` | Backend REST API base URL |
+- **Secrets** are SecureString parameters under `/obrix/prod/` in Systems Manager: `SECRET_KEY`, `DB_PASSWORD`, `GROQ_API_KEY`, `ADMIN_PASSWORD`. After changing `SECRET_KEY`, `DB_PASSWORD` or `GROQ_API_KEY`, run a release. `ADMIN_PASSWORD` is only used when the admin account is first created.
+- **Admin:** `/admin/`, account `admin@obrix.local`.
+- **Backups:** every night to the stack's S3 bucket under `backups/`, kept 14 days. To restore, create a link with `aws s3 presign`, download the file on the server and load it with `pg_restore`.
+- **Costs:** about $14 a month before credits. The budget `obrix-monthly` sends an email at 50, 80 and 100% of $15.
+- **Own domain:** point an A record at the server's address, replace the `Domain` output in `deploy/stack.yaml`, update the stack and release.
 
 ---
 
 ## 📡 API Reference
 
-Base URL: `http://localhost:8000/api/v1/`
+Base path: `/api/v1/`
 
 Protected endpoints require header: `Authorization: Bearer <access_token>`
 
@@ -274,7 +137,7 @@ Protected endpoints require header: `Authorization: Bearer <access_token>`
 |---|---|---|---|
 | `POST` | `/auth/register/` | Register new user account | Public |
 | `POST` | `/auth/login/` | Login and receive JWT access & refresh tokens | Public |
-| `POST` | `/auth/logout/` | Invalidate / blacklist refresh token | Token |
+| `POST` | `/auth/logout/` | Invalidate the refresh token | Public |
 | `POST` | `/auth/token/refresh/` | Refresh expired JWT access token | Public |
 | `GET` | `/auth/me/` | Retrieve authenticated user profile | Token |
 
@@ -300,6 +163,7 @@ Protected endpoints require header: `Authorization: Bearer <access_token>`
 | Method | Endpoint | Description | Auth |
 |---|---|---|---|
 | `GET` | `/locations/` | List saved location bookmarks | Token |
+| `GET` | `/geocode/?q=` | Search for a place by name | Token |
 | `POST` | `/locations/` | Bookmark an analyzed location | Token |
 | `DELETE` | `/locations/{id}/` | Remove a saved location | Token |
 | `GET` | `/reports/` | List generated site summary reports | Token |
@@ -325,13 +189,8 @@ Obrix features specialized spatial suitability scoring profiles tuned for:
 ## 🧪 Testing
 
 ```bash
-# Run backend test suite
-cd backend
-pytest
-
-# Run frontend linting & checks
-cd frontend
-npm run lint
+cd backend && python -m pytest             # needs PostgreSQL with PostGIS
+cd frontend && npm run lint && npm run build
 ```
 
 ---

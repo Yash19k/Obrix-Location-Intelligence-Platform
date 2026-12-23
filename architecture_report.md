@@ -1,5 +1,7 @@
 # Obrix Location Intelligence Platform: Architecture Report
 
+> **Note:** this report describes version 1. Data collection, scoring, caching and hosting changed in version 2; see "How it works" in the [README](README.md).
+
 This report outlines the end-to-end architecture, request flows, data models, and spatial analytics workflow of the Obrix Location Intelligence Platform. It serves as a technical reference for developers, highlighting system mechanics, folder responsibilities, and future integration points for machine learning and supplemental datasets.
 
 ---
