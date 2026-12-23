@@ -92,6 +92,7 @@ def _make_mock_backend(result: FeatureResult) -> MagicMock:
 def _make_mock_cache(hit: FeatureResult | None = None) -> MagicMock:
     cache = MagicMock()
     cache.get.return_value = hit   # None = miss, FeatureResult = hit
+    cache.get_stale.return_value = None
     cache.set.return_value = None
     return cache
 

@@ -116,6 +116,7 @@ class FeatureResult:
     source: str = "overpass"
     query_time_ms: float = 0.0
     error: str | None = None
+    coverage: float = 1.0   # share of the search circle we have data for
 
     @property
     def total(self) -> int:
@@ -133,6 +134,7 @@ class FeatureResult:
             "radius_m":       self.radius_m,
             "source":         self.source,
             "query_time_ms":  round(self.query_time_ms, 1),
+            "coverage":       self.coverage,
             "total_features": self.total,
             "error":          self.error,
             "features": {

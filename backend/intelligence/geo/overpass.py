@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import random
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from typing import Optional
 
 import requests
@@ -33,11 +34,13 @@ logger = logging.getLogger(__name__)
 
 OVERPASS_ENDPOINTS = [
     "https://overpass-api.de/api/interpreter",
-    "https://overpass.kumi.systems/api/interpreter",
     "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
 ]
 OVERPASS_URL = OVERPASS_ENDPOINTS[0]
-TIMEOUT_SECS = 15        # per-request timeout
+TIMEOUT_SECS = 20         # one request
+DEADLINE_SECS = 24        # all mirrors together; must stay below the browser timeout
+HEDGE_AFTER_SECS = 5      # also ask the next mirror if there is no answer by then
 
 
 # ── Tag → Category mapping ────────────────────────────────────────────────────
@@ -49,7 +52,7 @@ _ROAD_HIGHWAYS = frozenset({
 })
 
 _HOSPITAL_AMENITIES   = frozenset({"hospital", "clinic", "doctors", "nursing_home"})
-_SCHOOL_AMENITIES     = frozenset({"school", "college", "university", "kindergarten", "language_school"})
+_SCHOOL_AMENITIES     = frozenset({"school", "college", "university", "kindergarten", "language_school", "prep_school"})
 
 
 def _categorise(tags: dict[str, str]) -> Optional[str]:
@@ -62,12 +65,15 @@ def _categorise(tags: dict[str, str]) -> Optional[str]:
     building  = tags.get("building", "")
     shop      = tags.get("shop", "")
     office    = tags.get("office", "")
+    healthcare = tags.get("healthcare", "")
 
     if highway in _ROAD_HIGHWAYS:
         return "roads"
     if highway == "bus_stop" or pub_trans in ("stop_position", "platform", "station"):
         return "bus_stops"
     if amenity in _HOSPITAL_AMENITIES or building == "hospital":
+        return "hospitals"
+    if healthcare in ("hospital", "clinic", "doctor", "centre", "laboratory") and amenity != "pharmacy":
         return "hospitals"
     if amenity in _SCHOOL_AMENITIES or building in ("school", "university", "college", "kindergarten"):
         return "schools"
@@ -81,7 +87,7 @@ def _categorise(tags: dict[str, str]) -> Optional[str]:
         return "parks"
 
     # Business-specific categories
-    if amenity == "pharmacy":
+    if amenity == "pharmacy" or healthcare == "pharmacy" or shop == "chemist":
         return "pharmacies"
     if shop in ("stationery", "books"):
         return "stationery_shops"
@@ -95,7 +101,7 @@ def _categorise(tags: dict[str, str]) -> Optional[str]:
         return "convenience_stores"
     if bool(office) or building == "office":
         return "offices"
-    if building == "commercial":
+    if building == "commercial" or shop in ("mall", "department_store"):
         return "commercial"
     if building == "apartments" or building == "residential" or landuse == "residential":
         return "residential"
@@ -123,15 +129,16 @@ def _build_query(lat: float, lon: float, radius_m: int) -> str:
   node["amenity"~"^(hospital|clinic|doctors|nursing_home)$"]({a});
   way["amenity"~"^(hospital|clinic|doctors|nursing_home)$"]({a});
   way["building"="hospital"]({a});
+  nwr["healthcare"~"^(hospital|clinic|doctor|centre|laboratory|pharmacy)$"]({a});
 
   // ── Schools & universities ────────────────────────────────────────────
-  node["amenity"~"^(school|college|university|kindergarten|language_school)$"]({a});
-  way["amenity"~"^(school|college|university|kindergarten|language_school)$"]({a});
+  node["amenity"~"^(school|college|university|kindergarten|language_school|prep_school)$"]({a});
+  way["amenity"~"^(school|college|university|kindergarten|language_school|prep_school)$"]({a});
   way["building"~"^(school|university|college)$"]({a});
 
   // ── Bus stops ─────────────────────────────────────────────────────────
   node["highway"="bus_stop"]({a});
-  node["public_transport"~"^(stop_position|platform)$"]({a});
+  node["public_transport"~"^(stop_position|platform|station)$"]({a});
   way["highway"="bus_stop"]({a});
 
   // ── Parks ─────────────────────────────────────────────────────────────
@@ -155,6 +162,7 @@ def _build_query(lat: float, lon: float, radius_m: int) -> str:
   // ── Pharmacies ────────────────────────────────────────────────────────
   node["amenity"="pharmacy"]({a});
   way["amenity"="pharmacy"]({a});
+  nwr["shop"="chemist"]({a});
 
   // ── Stationery & Book Shops ───────────────────────────────────────────
   node["shop"~"^(stationery|books)$"]({a});
@@ -172,6 +180,7 @@ def _build_query(lat: float, lon: float, radius_m: int) -> str:
   node["office"]({a});
   way["office"]({a});
   way["building"~"^(office|commercial)$"]({a});
+  nwr["shop"~"^(mall|department_store)$"]({a});
 
   // ── Residential (apartments, residential landuse/buildings) ───────────
   node["building"="apartments"]({a});
@@ -247,7 +256,7 @@ class OverpassClient:
 
         self._session = requests.Session()
         self._session.headers.update({
-            "User-Agent": "Obrix/1.0 (Location Intelligence; github.com/Yash19k/Obrix)",
+            "User-Agent": "Obrix/1.0",
             "Content-Type": "application/x-www-form-urlencoded",
         })
 
@@ -311,121 +320,76 @@ class OverpassClient:
 
     def _execute(self, query: str) -> tuple[Optional[dict], Optional[str]]:
         """
-        POST the query to available Overpass API endpoints in order.
-        Tries primary endpoint first; falls back to mirrors on HTTP 429 / 5xx / timeout / connection error.
-        Uses bounded exponential backoff with random jitter on transient errors (429, 502/503/504).
-        Returns (raw_json_dict, error_message).
+        Ask the mirrors for an answer, within DEADLINE_SECS in total.
+
+        The next mirror is tried as soon as one fails, or alongside it when it is
+        slow, and the first valid answer wins. Trying them strictly one after the
+        other could take over a minute, long after the browser had given up.
         """
+        deadline = time.monotonic() + DEADLINE_SECS
+        remaining = list(self._endpoints)
+        running: dict = {}
         last_error = None
-        total_endpoints = len(self._endpoints)
-
-        for idx, endpoint in enumerate(self._endpoints):
-            mirror_num = idx + 1
-            logger.info(
-                "OverpassClient: Attempting query on mirror %d/%d (%s)...",
-                mirror_num, total_endpoints, endpoint
-            )
-            initial_wait = 0.5
-            max_attempts = 2
-
-            for attempt in range(1, max_attempts + 1):
-                attempt_t0 = time.perf_counter()
-                try:
-                    response = self._session.post(
-                        endpoint,
-                        data={"data": query},
-                        timeout=TIMEOUT_SECS,
-                    )
-                    attempt_ms = (time.perf_counter() - attempt_t0) * 1000.0
-
-                    if response.status_code == 429:
-                        jitter = random.uniform(0.05, 0.20)
-                        backoff = (initial_wait * (2 ** (attempt - 1))) + jitter
-                        last_error = f"Rate limit (429) at {endpoint}"
-                        logger.warning(
-                            "OverpassClient: Mirror %d/%d (%s) rate-limited (429) [attempt=%d/%d, wait=%.2fs].",
-                            mirror_num, total_endpoints, endpoint, attempt, max_attempts, backoff
-                        )
-                        if attempt < max_attempts:
-                            time.sleep(backoff)
-                            continue
-                        else:
-                            break
-
-                    if response.status_code in (502, 503, 504):
-                        jitter = random.uniform(0.05, 0.20)
-                        backoff = (initial_wait * (2 ** (attempt - 1))) + jitter
-                        last_error = f"HTTP {response.status_code} at {endpoint}"
-                        logger.warning(
-                            "OverpassClient: Mirror %d/%d (%s) returned transient error HTTP %d [attempt=%d/%d].",
-                            mirror_num, total_endpoints, endpoint, response.status_code, attempt, max_attempts
-                        )
-                        if attempt < max_attempts:
-                            time.sleep(backoff)
-                            continue
-                        else:
-                            break
-
-                    if response.status_code >= 500:
-                        last_error = f"HTTP {response.status_code} at {endpoint}"
-                        logger.warning(
-                            "OverpassClient: Mirror %d/%d (%s) returned server error HTTP %d. Trying next mirror...",
-                            mirror_num, total_endpoints, endpoint, response.status_code
-                        )
-                        break
-
-                    response.raise_for_status()
-                    data = response.json()
-
-                    if not isinstance(data, dict) or "elements" not in data:
-                        last_error = f"Malformed response (no 'elements') from {endpoint}"
-                        logger.warning(
-                            "OverpassClient: Mirror %d/%d (%s) returned response without 'elements' key. Trying next mirror...",
-                            mirror_num, total_endpoints, endpoint
-                        )
-                        break
-
-                    elements_count = len(data.get("elements", []))
-                    logger.info(
-                        "OverpassClient: Mirror %d/%d (%s) succeeded in %.0fms (elements=%d).",
-                        mirror_num, total_endpoints, endpoint, attempt_ms, elements_count
-                    )
-                    return data, None
-
-                except requests.exceptions.Timeout:
-                    last_error = f"Timeout at {endpoint}"
-                    logger.warning(
-                        "OverpassClient: Mirror %d/%d (%s) request timed out after %ds. Trying next mirror...",
-                        mirror_num, total_endpoints, endpoint, TIMEOUT_SECS
-                    )
+        pool = ThreadPoolExecutor(max_workers=max(1, len(remaining)))
+        try:
+            while remaining or running:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    last_error = last_error or "timed out"
                     break
-                except requests.exceptions.ConnectionError as exc:
-                    last_error = f"Connection error at {endpoint}"
-                    logger.warning(
-                        "OverpassClient: Mirror %d/%d (%s) connection failed (%s). Trying next mirror...",
-                        mirror_num, total_endpoints, endpoint, exc
-                    )
-                    break
-                except requests.exceptions.HTTPError as exc:
-                    last_error = f"HTTP error at {endpoint}: {exc}"
-                    logger.warning(
-                        "OverpassClient: Mirror %d/%d (%s) HTTP error (%s). Trying next mirror...",
-                        mirror_num, total_endpoints, endpoint, exc
-                    )
-                    break
-                except (ValueError, TypeError) as exc:
-                    last_error = f"Non-JSON response from {endpoint}"
-                    logger.warning(
-                        "OverpassClient: Mirror %d/%d (%s) returned non-JSON response (%s). Trying next mirror...",
-                        mirror_num, total_endpoints, endpoint, exc
-                    )
-                    break
+                if remaining:
+                    endpoint = remaining.pop(0)
+                    running[pool.submit(self._ask, endpoint, query, deadline)] = endpoint
 
-        logger.error(
-            "OverpassClient: All %d mirrors failed or timed out. Final outcome: OSM_DATA_UNAVAILABLE (last_error: %s)",
-            total_endpoints, last_error
-        )
+                pause = min(left, HEDGE_AFTER_SECS) if remaining else left
+                done, _ = wait(running, timeout=pause, return_when=FIRST_COMPLETED)
+                for future in done:
+                    endpoint = running.pop(future)
+                    data, error = future.result()
+                    if data is not None:
+                        return data, None
+                    last_error = error
+                    logger.warning("Overpass mirror failed: %s: %s", endpoint, error)
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+
+        logger.error("All Overpass mirrors failed (last error: %s)", last_error)
         return None, last_error or "All Overpass API endpoints failed or timed out."
+
+    def _ask(self, endpoint: str, query: str, deadline: float) -> tuple[Optional[dict], Optional[str]]:
+        """One mirror, with a single retry when it says it is busy. Never raises."""
+        error = None
+        for attempt in (1, 2):
+            left = deadline - time.monotonic()
+            if left <= 1:
+                return None, error or "timed out"
+            try:
+                response = self._session.post(
+                    endpoint, data={"data": query}, timeout=min(TIMEOUT_SECS, left),
+                )
+                if response.status_code in (429, 502, 503, 504):
+                    error = f"HTTP {response.status_code}"
+                    if attempt == 1:
+                        time.sleep(1 + random.uniform(0, 0.5))
+                    continue
+                response.raise_for_status()
+                data = response.json()
+            except requests.exceptions.Timeout:
+                return None, "timed out"
+            except requests.exceptions.RequestException as exc:
+                return None, f"request failed: {type(exc).__name__}"
+            except (ValueError, TypeError):
+                return None, "reply was not JSON"
+
+            if not isinstance(data, dict) or "elements" not in data:
+                return None, "reply had no 'elements'"
+            # Overpass reports its own timeouts and memory limits with HTTP 200 and
+            # cut-off data. Scoring that would rate a busy street as an empty one.
+            remark = data.get("remark")
+            if isinstance(remark, str) and "error" in remark.lower():
+                return None, f"incomplete reply: {remark[:120]}"
+            return data, None
+        return None, error
 
     @staticmethod
     def _parse(raw: dict) -> dict[str, list[GeoFeature]]:

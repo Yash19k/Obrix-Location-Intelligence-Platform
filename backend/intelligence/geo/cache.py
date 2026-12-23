@@ -1,29 +1,18 @@
 """
 intelligence/geo/cache.py
 
-Cache layer for FeatureResult objects.
+Cache for live Overpass results, on top of Django's cache framework.
 
-Uses Django's built-in cache framework (``django.core.cache``).
-In development this is in-memory (LocMemCache).
-In production, point CACHES to Redis or Memcached in settings.
-
-The cache is a transparent wrapper — FeatureCollector calls
-``cache.get()`` before hitting Overpass, and ``cache.set()`` after.
-
-Key design decisions
----------------------
-- Lat/lon rounded to 4 decimal places (≈11 m grid) before building the key.
-  Points within the same 11m cell share a cache entry, which is acceptable
-  for feature counts at typical analysis radii (500m–10km).
-- TTL: 15 minutes.  Overpass data doesn't change rapidly enough to need
-  shorter TTLs in an analysis context.
-- The FeatureResult is serialised as a plain dict (no pickle) for
-  compatibility with Django's JSONSerializer-based backends.
+- Keys use coordinates rounded to 4 decimals (about 11 m).
+- A result counts as fresh for 7 days: shops and roads do not change hourly, and
+  every avoided call is one that cannot fail.
+- It is kept for 180 days so an outage can fall back to it (``get_stale``).
 """
 
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any, Optional
 
 from .types import (
@@ -37,8 +26,9 @@ logger = logging.getLogger(__name__)
 
 # ── Settings ──────────────────────────────────────────────────────────────────
 
-CACHE_TTL_SECONDS = 60 * 15          # 15 minutes
-CACHE_KEY_PREFIX  = "obrix_geo_v1"   # bump version to invalidate all keys
+CACHE_TTL_SECONDS = 7 * 24 * 3600     # fresh
+STALE_TTL_SECONDS = 180 * 24 * 3600   # kept as an outage fallback
+CACHE_KEY_PREFIX  = "obrix_geo_v2"   # bump version to invalidate all keys
 
 # Lat/lon precision for cache-key bucketing (4dp ≈ 11 m)
 _LAT_LON_PRECISION = 4
@@ -109,7 +99,11 @@ class FeatureCache:
         lon_r = round(lon, _LAT_LON_PRECISION)
         return f"{CACHE_KEY_PREFIX}:{lat_r}:{lon_r}:{radius_m}"
 
-    def get(self, lat: float, lon: float, radius_m: int) -> Optional[FeatureResult]:
+    def get_stale(self, lat: float, lon: float, radius_m: int) -> Optional[FeatureResult]:
+        """Return a cached result of any age, for when the live source is down."""
+        return self.get(lat, lon, radius_m, allow_stale=True)
+
+    def get(self, lat: float, lon: float, radius_m: int, allow_stale: bool = False) -> Optional[FeatureResult]:
         """
         Return a cached FeatureResult or None on cache miss.
         Failures (cache backend down) are caught and treated as a miss.
@@ -120,7 +114,11 @@ class FeatureCache:
             data = django_cache.get(key)
             if data is None:
                 return None
+            if not allow_stale and time.time() - data.get("stored_at", 0) > CACHE_TTL_SECONDS:
+                return None
             result = _result_from_cache(data)
+            if allow_stale:
+                result.source = "stale-cache"
             logger.debug("Cache HIT  key=%s  total=%d", key, result.total)
             return result
         except Exception as exc:
@@ -135,8 +133,8 @@ class FeatureCache:
         try:
             from django.core.cache import cache as django_cache
             key  = self._make_key(result.latitude, result.longitude, result.radius_m)
-            data = _result_to_cache(result)
-            django_cache.set(key, data, timeout=CACHE_TTL_SECONDS)
+            data = {**_result_to_cache(result), "stored_at": time.time()}
+            django_cache.set(key, data, timeout=STALE_TTL_SECONDS)
             logger.debug("Cache SET  key=%s  total=%d  ttl=%ds",
                          key, result.total, CACHE_TTL_SECONDS)
         except Exception as exc:

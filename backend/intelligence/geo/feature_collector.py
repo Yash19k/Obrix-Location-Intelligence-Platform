@@ -34,6 +34,7 @@ import logging
 from typing import Optional
 
 from .cache import FeatureCache
+from .local_store import FULL_COVERAGE, LocalFeatureStore
 from .overpass import OverpassClient
 from .types import FeatureResult
 
@@ -45,90 +46,62 @@ _DEFAULT_CACHE = object()
 
 class FeatureCollector:
     """
-    Façade for the geospatial feature-retrieval pipeline.
+    Facade for feature retrieval. Order of preference:
 
-    Pipeline
-    --------
-    1. Validate inputs (raises ValueError on obviously bad data).
-    2. Check the cache → return immediately if hit.
-    3. Fetch from the configured OSM backend (PostGIS or Overpass fallback).
-    4. Store result in cache.
-    5. Return FeatureResult.
+      1. Our own PostGIS data, when it covers the whole search circle.
+      2. A fresh cached result.
+      3. A live Overpass query.
+      4. If Overpass is down: an expired cached result, then partial local data.
 
-    Parameters
-    ----------
-    backend : optional
-        Any object with a ``.fetch(lat, lon, radius_m) -> FeatureResult``
-        method. Defaults to ``get_osm_backend()``.
-        Pass a mock here in unit tests.
-    cache : optional
-        Cache implementation. Defaults to ``FeatureCache()``.
-        Pass ``None`` to disable caching (useful in tests / CLI commands).
+    ``backend``, ``cache`` and ``local`` can be replaced in tests; passing a
+    ``backend`` turns the local store off unless ``local`` is given too.
     """
 
-    def __init__(
-        self,
-        backend=None,
-        cache=_DEFAULT_CACHE,
-    ) -> None:
-        if backend is None:
-            from intelligence.geo.overpass import OverpassClient
-            backend = OverpassClient()
-        self._backend = backend
-        if cache is _DEFAULT_CACHE:
-            self._cache = FeatureCache()
-        else:
-            self._cache = cache
-
+    def __init__(self, backend=None, cache=_DEFAULT_CACHE, local=_DEFAULT_CACHE) -> None:
+        if local is _DEFAULT_CACHE:
+            local = LocalFeatureStore() if backend is None else None
+        self._local = local
+        self._backend = backend if backend is not None else OverpassClient()
+        self._cache = FeatureCache() if cache is _DEFAULT_CACHE else cache
 
     # ── Public interface ──────────────────────────────────────────────────────
 
-    def collect(
-        self,
-        lat: float,
-        lon: float,
-        radius_m: int = 1000,
-    ) -> FeatureResult:
+    def collect(self, lat: float, lon: float, radius_m: int = 1000) -> FeatureResult:
         """
-        Retrieve all geospatial features near (lat, lon) within radius_m metres.
+        Features within radius_m metres of (lat, lon).
 
-        Returns a ``FeatureResult`` with all 8 categories.
-        Never raises — error conditions are captured in ``result.error``.
-
-        Parameters
-        ----------
-        lat : float
-            WGS-84 latitude  (-90 … +90).
-        lon : float
-            WGS-84 longitude (-180 … +180).
-        radius_m : int
-            Search radius in metres (50 – 50 000).  Defaults to 1000.
+        Raises ValueError for invalid input; every other failure is reported in
+        ``result.error``.
         """
-        # ── 1. Validate ───────────────────────────────────────────────────────
-        self._backend._validate(lat, lon, radius_m)   # re-use client validator
+        self._backend._validate(lat, lon, radius_m)
 
-        # ── 2. Cache lookup ───────────────────────────────────────────────────
+        partial = None
+        if self._local:
+            try:
+                partial = self._local.fetch(lat, lon, radius_m)
+            except Exception:
+                logger.exception("Local map data could not be read; using the live source")
+        if partial is not None and partial.coverage >= FULL_COVERAGE:
+            return partial
+
         if self._cache:
             cached = self._cache.get(lat, lon, radius_m)
             if cached is not None:
-                logger.info(
-                    "FeatureCollector: cache hit (lat=%.4f lon=%.4f r=%dm total=%d)",
-                    lat, lon, radius_m, cached.total,
-                )
                 return cached
 
-        # ── 3. Fetch from backend ─────────────────────────────────────────────
-        logger.info(
-            "FeatureCollector: fetching from %s (lat=%.4f lon=%.4f r=%dm)",
-            type(self._backend).__name__, lat, lon, radius_m,
-        )
         result = self._backend.fetch(lat=lat, lon=lon, radius_m=radius_m)
+        if result.ok:
+            if self._cache:
+                self._cache.set(result)
+            return result
 
-        # ── 4. Store in cache (only on success) ───────────────────────────────
-        if result.ok and self._cache:
-            self._cache.set(result)
-
-        # ── 5. Return ─────────────────────────────────────────────────────────
+        fallback = None
+        if self._cache and hasattr(self._cache, "get_stale"):
+            fallback = self._cache.get_stale(lat, lon, radius_m)
+        fallback = fallback or partial
+        if fallback is not None:
+            logger.warning("Overpass failed (%s); using %s data instead", result.error, fallback.source)
+            return fallback
         return result
 
     def collect_summary(
