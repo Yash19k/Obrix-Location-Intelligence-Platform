@@ -1,0 +1,149 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Obrix: one ARM EC2 server running Caddy (HTTPS), Django and PostGIS, plus
+  backups, an alarm and a budget. Everything is tagged project=obrix.
+
+Parameters:
+  VpcId: { Type: "AWS::EC2::VPC::Id" }
+  SubnetId: { Type: "AWS::EC2::Subnet::Id" }
+  # A literal AMI id on purpose: an auto-updating SSM alias would replace the
+  # server (and its database disk) on a routine stack update.
+  AmiId: { Type: "AWS::EC2::Image::Id" }
+  InstanceType: { Type: String, Default: t4g.small, AllowedValues: [t4g.micro, t4g.small, t4g.medium] }
+  AlertTopicArn: { Type: String }
+  MonthlyBudgetUsd: { Type: Number, Default: 15 }
+
+Resources:
+  # ── Storage ────────────────────────────────────────────────────────────────
+  OpsBucket: # release bundles and nightly database dumps
+    Type: AWS::S3::Bucket
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
+      PublicAccessBlockConfiguration:
+        { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      LifecycleConfiguration:
+        Rules:
+          - { Id: expire-backups, Status: Enabled, Prefix: backups/, ExpirationInDays: 14 }
+          - { Id: expire-releases, Status: Enabled, Prefix: releases/, ExpirationInDays: 30 }
+
+  # ── Server ─────────────────────────────────────────────────────────────────
+  ServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: "sts:AssumeRole" }]
+      ManagedPolicyArns: ["arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"]
+      Policies:
+        - PolicyName: obrix-server
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: "s3:GetObject", Resource: !Sub "${OpsBucket.Arn}/releases/*" }
+              - { Effect: Allow, Action: "s3:PutObject", Resource: !Sub "${OpsBucket.Arn}/backups/*" }
+              - Effect: Allow
+                Action: "ssm:GetParametersByPath"
+                Resource:
+                  - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/obrix/prod"
+                  - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/obrix/prod/*"
+
+  ServerProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: { Roles: [!Ref ServerRole] }
+
+  ServerSg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Obrix web server - HTTP and HTTPS, no SSH
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0 } # certificate checks and redirect
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: udp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0 } # HTTP/3
+
+  Server:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: !Ref InstanceType
+      SubnetId: !Ref SubnetId
+      SecurityGroupIds: [!Ref ServerSg]
+      IamInstanceProfile: !Ref ServerProfile
+      DisableApiTermination: true
+      # Hard-cap burst charges: throttle instead of billing for extra CPU.
+      CreditSpecification: { CPUCredits: standard }
+      MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 1 }
+      PropagateTagsToVolumeOnCreation: true
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs: { VolumeSize: 16, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true }
+      Tags: [{ Key: Name, Value: obrix-server }]
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          exec > /var/log/obrix-bootstrap.log 2>&1
+          set -euxo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+          echo '/swapfile none swap sw 0 0' >> /etc/fstab
+          apt-get update
+          apt-get install -y --no-install-recommends postgresql-16 postgresql-16-postgis-3 \
+            gdal-bin libgdal34t64 python3-venv unzip jq unattended-upgrades curl gpg debian-keyring debian-archive-keyring apt-transport-https
+          curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+          curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
+          apt-get update
+          apt-get install -y caddy
+          snap install aws-cli --classic
+          useradd --system --home /opt/obrix --shell /usr/sbin/nologin obrix
+          install -d -o obrix -g obrix /opt/obrix /opt/obrix/releases
+          touch /opt/obrix/.bootstrapped
+
+  ServerIp:
+    Type: AWS::EC2::EIP
+    Properties: { InstanceId: !Ref Server, Tags: [{ Key: Name, Value: obrix-server }] }
+
+  # Reboot automatically if the OS stops responding.
+  ServerStuckAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Obrix server failed its instance check - rebooting it
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed_Instance
+      Dimensions: [{ Name: InstanceId, Value: !Ref Server }]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 5
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions: [!Sub "arn:aws:automate:${AWS::Region}:ec2:reboot", !Ref AlertTopicArn]
+
+  # ── Budget: gross cost of project=obrix, credits excluded ──────────────────
+  Budget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: obrix-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref MonthlyBudgetUsd, Unit: USD }
+        CostFilters: { TagKeyValue: ["user:project$obrix"] }
+        CostTypes: { IncludeCredit: false, IncludeRefund: false }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 50, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: SNS, Address: !Ref AlertTopicArn }]
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: SNS, Address: !Ref AlertTopicArn }]
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: SNS, Address: !Ref AlertTopicArn }]
+        - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: SNS, Address: !Ref AlertTopicArn }]
+
+Outputs:
+  # sslip.io resolves a name containing an IP address to that address, which is
+  # enough for a real certificate. Replace it with your own domain when you have one.
+  Domain: { Value: !Sub ["obrix-${Dashed}.sslip.io", { Dashed: !Join ["-", !Split [".", !GetAtt ServerIp.PublicIp]] }] }
+  OpsBucketName: { Value: !Ref OpsBucket }
+  ServerId: { Value: !Ref Server }
