@@ -9,7 +9,10 @@ Phase 3 Final additions (read-only, extracted from raw_factors._meta):
   - competition_metrics : competitor count + breakdown
 """
 
+from decimal import ROUND_HALF_UP, Decimal
+
 from rest_framework import serializers
+
 from .models import AnalysisRequest, AnalysisResult, WeightConfig
 
 
@@ -36,10 +39,17 @@ class AnalysisResultSerializer(serializers.ModelSerializer):
     def get_feature_details(self, obj) -> dict:
         return obj.osm_data_snapshot.get("feature_details", {})
 
+    nearby = serializers.SerializerMethodField()
+
+    def get_nearby(self, obj) -> list:
+        """The closest places per category, for the map."""
+        return obj.osm_data_snapshot.get("nearby", [])
+
     def get_osm_query_meta(self, obj) -> dict:
         snap = obj.osm_data_snapshot
         return {
             "source":         snap.get("source"),
+            "coverage":       snap.get("coverage"),
             "query_time_ms":  snap.get("query_time_ms"),
             "total_features": snap.get("total_features", 0),
             "radius_m":       snap.get("radius_m"),
@@ -88,7 +98,6 @@ class AnalysisResultSerializer(serializers.ModelSerializer):
             "id",
             "site_readiness_score",
             "score_breakdown",
-            "osm_data_snapshot",
             "ai_insights",
             "recommendations",
             "raw_factors",
@@ -97,6 +106,7 @@ class AnalysisResultSerializer(serializers.ModelSerializer):
             "feature_counts",
             "feature_details",
             "osm_query_meta",
+            "nearby",
             # Phase 3 Final
             "distance_metrics",
             "density_metrics",
@@ -126,6 +136,22 @@ class AnalysisRequestSerializer(serializers.ModelSerializer):
         )
         read_only_fields = ("id", "status", "created_at", "completed_at", "result")
 
+    def to_internal_value(self, data):
+        # Map clicks have 14 decimals; the columns keep 7 (about 1 cm). Round
+        # instead of rejecting the request.
+        data = data.copy()
+        for key in ("latitude", "longitude"):
+            try:
+                data[key] = str(Decimal(str(data[key])).quantize(Decimal("1e-7"), ROUND_HALF_UP))
+            except (KeyError, ArithmeticError):
+                pass  # reported by the field itself
+        return super().to_internal_value(data)
+
+    def validate_location(self, value):
+        if value is not None and value.user_id != self.context["request"].user.id:
+            raise serializers.ValidationError("Unknown location.")
+        return value
+
     def validate_latitude(self, value):
         if not (-90 <= float(value) <= 90):
             raise serializers.ValidationError("Latitude must be between -90 and 90.")
@@ -137,13 +163,41 @@ class AnalysisRequestSerializer(serializers.ModelSerializer):
         return value
 
     def validate_radius_m(self, value):
-        if not (100 <= value <= 50000):
-            raise serializers.ValidationError("Radius must be between 100m and 50km.")
+        if not (100 <= value <= 10000):
+            raise serializers.ValidationError("Radius must be between 100m and 10km.")
         return value
 
     def create(self, validated_data):
         validated_data["user"] = self.context["request"].user
         return super().create(validated_data)
+
+
+class AnalysisListSerializer(serializers.ModelSerializer):
+    """One row of the history: enough to show it, without the map data."""
+
+    result = serializers.SerializerMethodField()
+
+    class Meta:
+        model  = AnalysisRequest
+        fields = (
+            "id", "latitude", "longitude", "radius_m", "business_type",
+            "status", "created_at", "completed_at", "result",
+        )
+
+    def get_result(self, obj) -> dict | None:
+        result = getattr(obj, "result", None)
+        if result is None:
+            return None
+        meta = result.raw_factors.get("_meta", {})
+        return {
+            "id": result.id,
+            "site_readiness_score": result.site_readiness_score,
+            "score_breakdown": result.score_breakdown,
+            "feature_counts": obj.feature_counts or {},
+            "top_positive": meta.get("top_positive", []),
+            "top_negative": meta.get("top_negative", []),
+            "recommendation": meta.get("recommendation", ""),
+        }
 
 
 class WeightConfigSerializer(serializers.ModelSerializer):
