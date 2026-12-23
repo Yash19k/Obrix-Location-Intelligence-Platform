@@ -16,7 +16,7 @@ import {
   useMap,
 } from 'react-leaflet'
 import useMapStore from '@/store/mapStore'
-import { DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM, AHMEDABAD_BOUNDS } from '@/constants'
+import { DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM } from '@/constants'
 import MarkerLayer from './MarkerLayer'
 
 // ── MapEventBridge ────────────────────────────────────────────────────────────
@@ -32,6 +32,11 @@ function MapEventBridge() {
     const [lat, lng] = mapCenter
     const targetZoom = mapZoom || 16
 
+    // The map may still have no size on the first render; flying there would fail.
+    if (!map.getSize().x) {
+      map.setView([lat, lng], targetZoom)
+      return
+    }
     map.flyTo([lat, lng], targetZoom, {
       duration: 1.0,
       easeLinearity: 0.25,
