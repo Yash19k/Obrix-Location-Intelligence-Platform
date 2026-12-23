@@ -1,81 +1,46 @@
-version: "3.9"
-
-# ── Obrix — Development Stack ──────────────────────────────────────────────
-# Services: PostgreSQL + PostGIS, Redis, Django backend, React frontend
+# Obrix on your own computer: docker compose up --build, then http://localhost:5173
+# Put GROQ_API_KEY=... in a .env file next to this one to switch on reports and chat.
 
 services:
-
-  # ── Database ───────────────────────────────────────────────────────────────
   db:
     image: postgis/postgis:16-3.4
-    container_name: obrix_db
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${DB_NAME:-obrix_db}
-      POSTGRES_USER: ${DB_USER:-obrix_user}
+      POSTGRES_DB: obrix_db
+      POSTGRES_USER: obrix_user
       POSTGRES_PASSWORD: ${DB_PASSWORD:-obrix_pass}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U ${DB_USER:-obrix_user} -d ${DB_NAME:-obrix_db}" ]
-      interval: 10s
+      test: ["CMD-SHELL", "pg_isready -U obrix_user -d obrix_db"]
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
 
-  # ── Redis (Celery broker) ──────────────────────────────────────────────────
-  redis:
-    image: redis:7-alpine
-    container_name: obrix_redis
-    restart: unless-stopped
-    ports:
-      - "6379:6379"
-    healthcheck:
-      test: [ "CMD", "redis-cli", "ping" ]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  # ── Backend (Django) ───────────────────────────────────────────────────────
   backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: obrix_backend
+    build: ./backend
     restart: unless-stopped
     environment:
       DJANGO_SETTINGS_MODULE: config.settings.development
-      SECRET_KEY: ${SECRET_KEY:-dev-secret-key-change-in-prod}
-      DEBUG: "True"
-      DB_NAME: ${DB_NAME:-obrix_db}
-      DB_USER: ${DB_USER:-obrix_user}
+      SECRET_KEY: ${SECRET_KEY:-only-for-local-development-never-for-a-public-server}
+      ALLOWED_HOSTS: localhost,127.0.0.1,backend
+      DB_NAME: obrix_db
+      DB_USER: obrix_user
       DB_PASSWORD: ${DB_PASSWORD:-obrix_pass}
       DB_HOST: db
-      DB_PORT: "5432"
-      REDIS_URL: redis://redis:6379/0
-      CORS_ALLOWED_ORIGINS: "http://localhost:5173,http://frontend:80"
-    volumes:
-      - ./backend:/app # Live-reload in development
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    command: >
+      sh -c "python manage.py migrate --noinput && python manage.py load_osm_seed &&
+             python manage.py create_admin_from_env && python manage.py runserver 0.0.0.0:8000"
     ports:
       - "8000:8000"
     depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    command: >
-      sh -c "python manage.py migrate &&
-             python manage.py runserver 0.0.0.0:8000"
+      db: { condition: service_healthy }
 
-  # ── Frontend (React/Vite) ──────────────────────────────────────────────────
   frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-      args:
-        VITE_API_BASE_URL: http://localhost:8000/api/v1
-    container_name: obrix_frontend
+    build: ./frontend
     restart: unless-stopped
     ports:
       - "5173:80"

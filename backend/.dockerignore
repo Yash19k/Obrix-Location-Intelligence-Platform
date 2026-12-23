@@ -1,0 +1,9 @@
+.venv
+.env
+__pycache__
+.pytest_cache
+staticfiles
+media
+data/*.osm
+data/*.pbf
+.tools
