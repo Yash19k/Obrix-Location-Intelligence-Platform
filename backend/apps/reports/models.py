@@ -15,11 +15,11 @@ class Report(models.Model):
         "accounts.User", on_delete=models.CASCADE, related_name="reports"
     )
     title = models.CharField(max_length=255)
-    business_type = models.CharField(max_length=100, blank=True, default="retail")
+    business_type = models.CharField(max_length=100, blank=True, default="")
 
     latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
-    score = models.FloatField(null=True, blank=True, default=65.0)
+    score = models.FloatField(null=True, blank=True)
 
     # Raw analysis snapshot & structured AI report JSON
     analysis_json = models.JSONField(default=dict, blank=True)
