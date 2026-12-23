@@ -1,16 +1,17 @@
 /** Register page — Obrix Light Design System */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Sparkles, ArrowRight, AlertCircle } from 'lucide-react'
 import useAuthStore from '@/store/authStore'
-import toast from 'react-hot-toast'
 
 export default function Register() {
   const navigate = useNavigate()
-  const { register, isLoading, error, clearError } = useAuthStore()
+  const { register, login, isLoading, error, clearError } = useAuthStore()
   const [form, setForm] = useState({ email: '', full_name: '', password: '', password2: '' })
   const [fieldErrors, setFieldErrors] = useState({})
+
+  useEffect(() => clearError, [clearError])
 
   const handleChange = (e) => {
     clearError()
@@ -33,10 +34,10 @@ export default function Register() {
     if (Object.keys(errs).length > 0) { setFieldErrors(errs); return }
 
     const result = await register(form)
-    if (result.success) {
-      toast.success('Account created! Please sign in.')
-      navigate('/auth/login')
-    }
+    if (!result.success) return
+    // Sign the new user in right away; the router then opens the dashboard.
+    const signedIn = await login(form.email, form.password)
+    if (!signedIn.success) navigate('/auth/login')
   }
 
   return (
@@ -140,6 +141,7 @@ export default function Register() {
                 onChange={handleChange}
                 placeholder="Min. 8 characters"
                 required
+                autoComplete="new-password"
                 className={`w-full h-[46px] px-4 text-xs rounded-xl bg-[#F8FAFC] border ${
                   fieldErrors.password ? 'border-red-400 focus:ring-red-200' : 'border-[#DDE3EC] focus:border-[#315CF5]'
                 } text-[#08111F] placeholder-[#8A94A3] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#315CF5]/20 hover:border-[#315CF5]/35 transition-all font-sans font-medium shadow-2xs`}

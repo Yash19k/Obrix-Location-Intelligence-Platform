@@ -1,14 +1,15 @@
 /** Login page — Obrix Light Design System */
 
-import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { Sparkles, ArrowRight, AlertCircle, ShieldCheck } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Sparkles, ArrowRight, AlertCircle } from 'lucide-react'
 import useAuthStore from '@/store/authStore'
 
 export default function Login() {
-  const navigate = useNavigate()
-  const { login, isLoading, error, clearError } = useAuthStore()
+  const { login, isLoading, error, clearError, sessionExpired } = useAuthStore()
   const [form, setForm] = useState({ email: '', password: '' })
+
+  useEffect(() => clearError, [clearError])
 
   const handleChange = (e) => {
     clearError()
@@ -17,8 +18,8 @@ export default function Login() {
 
   const handleSubmit = async (e) => {
     e.preventDefault()
-    const result = await login(form.email, form.password)
-    if (result.success) navigate('/dashboard')
+    // The router leaves this page as soon as the user is signed in.
+    await login(form.email, form.password)
   }
 
   return (
@@ -60,6 +61,11 @@ export default function Login() {
 
         {/* Auth Form Card */}
         <div className="bg-white border border-[#DDE3EC] rounded-2xl p-7 sm:p-8 shadow-md">
+          {sessionExpired && !error && (
+            <p role="status" className="bg-[#E9EFFF] border border-[#315CF5]/20 text-[#2448D8] text-xs font-semibold px-4 py-3 rounded-xl mb-5">
+              Your session has ended. Please sign in again.
+            </p>
+          )}
           {error && (
             <div className="bg-[#FEE2E2] border border-red-200 text-red-700 text-xs font-semibold px-4 py-3 rounded-xl mb-5 flex items-center gap-2">
               <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />

@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react'
-import { User, Mail, Lock, Check, Sparkles, ShieldCheck, AlertCircle } from 'lucide-react'
+import { User, Mail, Lock, Check, Sparkles } from 'lucide-react'
 import useAuthStore from '@/store/authStore'
 import authService from '@/services/authService'
 import toast from 'react-hot-toast'
+import { apiError } from '@/lib/apiError'
 
 export default function Settings() {
   const { user, updateUser } = useAuthStore()
@@ -20,29 +21,30 @@ export default function Settings() {
       toast.error('Sign in to update your profile.')
       return
     }
+    if (!name.trim()) {
+      toast.error('Enter your name.')
+      return
+    }
     setIsSaving(true)
     setSaveSuccess(false)
     try {
-      const { data } = await authService.updateProfile({ full_name: name })
+      const { data } = await authService.updateProfile({ full_name: name.trim() })
       updateUser(data)
       setSaveSuccess(true)
       toast.success('Profile updated successfully.')
       setTimeout(() => setSaveSuccess(false), 3500)
-    } catch {
-      toast.error('Failed to update profile. Please try again.')
+    } catch (err) {
+      toast.error(apiError(err, 'Could not save your profile.'))
     } finally {
       setIsSaving(false)
     }
   }
 
   return (
-    <div className="p-6 space-y-6 max-w-3xl font-sans relative">
+    <div className="space-y-6 max-w-3xl font-sans">
 
       {/* ── Page Header ────────────────────────────────────────────────────── */}
       <div className="space-y-1">
-        <span className="text-[10px] font-mono font-bold text-[#315CF5] uppercase tracking-wider block">
-          SETTINGS / ACCOUNT CONFIGURATION
-        </span>
         <h1 className="text-2xl sm:text-3xl font-extrabold text-[#08111F] font-sans">
           Settings
         </h1>
@@ -60,9 +62,6 @@ export default function Settings() {
             <User className="w-5 h-5" />
           </div>
           <div>
-            <span className="text-[10px] font-mono font-bold text-[#8A94A3] uppercase tracking-wider block">
-              ACCOUNT PROFILE
-            </span>
             <h2 className="text-base font-extrabold text-[#08111F] font-sans">Profile Details</h2>
             <p className="text-xs text-[#5D6675]">Manage your personal name and account identity.</p>
           </div>
@@ -73,9 +72,6 @@ export default function Settings() {
           
           {/* Full Name Input */}
           <div className="space-y-1">
-            <span className="text-[9px] font-mono font-bold text-[#8A94A3] uppercase tracking-wider block">
-              ACCOUNT / NAME
-            </span>
             <label htmlFor="settings-name" className="block text-xs font-extrabold text-[#08111F]">
               Full Name
             </label>
@@ -93,12 +89,6 @@ export default function Settings() {
           {/* Email Address Read-only Field */}
           <div className="space-y-1">
             <div className="flex items-center justify-between">
-              <span className="text-[9px] font-mono font-bold text-[#8A94A3] uppercase tracking-wider block">
-                ACCOUNT / EMAIL
-              </span>
-              <span className="text-[9px] font-mono font-bold text-[#43B96B] bg-[#E7F7E9] px-2 py-0.5 rounded border border-[#43B96B]/20 flex items-center gap-1">
-                <ShieldCheck className="w-3 h-3" /> VERIFIED
-              </span>
             </div>
             <label className="block text-xs font-extrabold text-[#08111F]">
               Email Address
@@ -110,8 +100,8 @@ export default function Settings() {
               </div>
               <Lock className="w-3.5 h-3.5 text-[#8A94A3] shrink-0 ml-2" />
             </div>
-            <p className="text-[10px] font-mono text-[#8A94A3] font-bold mt-1">
-              Email address is managed via authentication security and cannot be changed here.
+            <p className="text-[11px] text-[#5D6675] mt-1">
+              The email address cannot be changed.
             </p>
           </div>
 
@@ -147,14 +137,11 @@ export default function Settings() {
       {/* ── Application Info Card ─────────────────────────────────────────── */}
       <div className="bg-white border border-[#DDE3EC] rounded-xl p-4 shadow-2xs flex items-center justify-between">
         <div className="space-y-0.5">
-          <span className="text-[9px] font-mono font-bold text-[#8A94A3] uppercase tracking-wider block">
-            APPLICATION VERSION
-          </span>
           <p className="text-xs font-extrabold text-[#5D6675] font-sans">Obrix Platform</p>
         </div>
 
         <span className="text-xs font-mono font-bold text-[#315CF5] bg-[#E9EFFF] border border-[#315CF5]/20 px-3 py-1 rounded-lg">
-          OBRIX / v1.0.0
+          Obrix 2.0
         </span>
       </div>
 

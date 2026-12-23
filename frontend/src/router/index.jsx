@@ -1,20 +1,12 @@
-/**
- * Application router — React Router v6.
- *
- * Phase 1: All routes are publicly accessible (no auth enforcement).
- *          Auth guards will be activated in Phase 2.
- *
- * Route guards (Phase 2 activation):
- *  - PublicRoute:    Redirect to /dashboard if already logged in
- *  - ProtectedRoute: Redirect to /auth/login if not authenticated
- */
+/** Routes. Everything behind ProtectedRoute needs a signed-in user. */
 
-import { lazy, Suspense } from 'react'
-import { createBrowserRouter, RouterProvider, Navigate, Outlet, useRouteError, useNavigate } from 'react-router-dom'
+import { lazy, Suspense, useEffect } from 'react'
+import { createBrowserRouter, RouterProvider, Navigate, useLocation, useRouteError, useNavigate } from 'react-router-dom'
 import { AlertTriangle, RefreshCw, LayoutDashboard } from 'lucide-react'
 import AppShell from '@/components/layout/AppShell'
 import Spinner from '@/components/ui/Spinner'
 import useAuthStore from '@/store/authStore'
+import '@/store/session'
 
 // ── Lazy-loaded pages ────────────────────────────────────────────────────────
 const Landing      = lazy(() => import('@/pages/Landing'))
@@ -46,9 +38,17 @@ function RouteErrorElement() {
   const error = useRouteError()
   const navigate = useNavigate()
 
-  if (error) {
-    console.error('Route ErrorBoundary caught an exception:', error)
-  }
+  // After a new release an open tab asks for page files that no longer exist.
+  const outdated = /dynamically imported module|Importing a module script failed|error loading/i.test(error?.message || '')
+  useEffect(() => {
+    console.error(error)
+    if (!outdated) return
+    const last = Number(sessionStorage.getItem('obrix_reloaded') || 0)
+    if (Date.now() - last > 30_000) {
+      sessionStorage.setItem('obrix_reloaded', String(Date.now()))
+      window.location.reload()
+    }
+  }, [error, outdated])
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-[#F6F8FC] bg-gis-grid p-6 font-sans">
@@ -87,16 +87,18 @@ function RouteErrorElement() {
 // ── Protected & Public Route Guards ──────────────────────────────────────────
 function ProtectedRoute() {
   const { accessToken } = useAuthStore()
+  const { pathname } = useLocation()
   if (!accessToken) {
-    return <Navigate to="/auth/login" replace />
+    return <Navigate to="/auth/login" replace state={{ from: pathname }} />
   }
   return <AppShell />
 }
 
 function PublicOnlyRoute({ children }) {
   const { accessToken } = useAuthStore()
+  const { state } = useLocation()
   if (accessToken) {
-    return <Navigate to="/dashboard" replace />
+    return <Navigate to={state?.from || '/dashboard'} replace />
   }
   return children
 }

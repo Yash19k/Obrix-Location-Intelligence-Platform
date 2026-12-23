@@ -1,9 +1,19 @@
 import { useState } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
-import { LogOut, User, ChevronDown, Settings, Plus } from 'lucide-react'
+import { useNavigate, useLocation, Link } from 'react-router-dom'
+import { LogOut, User, ChevronDown, Settings, Plus, Menu } from 'lucide-react'
 import useAuthStore from '@/store/authStore'
 
-export default function Navbar() {
+const TITLES = {
+  '/dashboard': 'Overview',
+  '/analyze': 'Analyze',
+  '/saved-locations': 'Saved locations',
+  '/reports': 'Reports',
+  '/ask-obrix': 'Ask Obrix',
+  '/settings': 'Settings',
+}
+
+export default function Navbar({ onMenu }) {
+  const { pathname } = useLocation()
   const { user } = useAuthStore()
   const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -11,25 +21,22 @@ export default function Navbar() {
   const displayName = user?.full_name || 'Guest User'
   const displayEmail = user?.email || 'Not signed in'
   const initials = user?.full_name
-    ? user.full_name.split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2)
+    ? user.full_name.trim().split(/\s+/).map((n) => n[0]).join('').toUpperCase().slice(0, 2)
     : 'U'
 
   const handleLogout = async () => {
     const { logout } = useAuthStore.getState()
     await logout()
-    navigate('/auth/login')
   }
 
   return (
-    <header className="flex items-center justify-between px-6 py-3 bg-white border-b border-[#DDE3EC] flex-shrink-0 relative z-[4000] font-sans">
+    <header className="flex items-center justify-between px-4 sm:px-6 py-3 bg-white border-b border-[#DDE3EC] flex-shrink-0 relative z-[4000] font-sans">
       {/* Left: Contextual Breadcrumb & Title */}
       <div className="flex items-center gap-3">
-        <span className="text-[11px] font-mono font-semibold text-[#8A94A3] uppercase tracking-wider bg-[#F6F8FC] px-2.5 py-1 rounded border border-[#DDE3EC]">
-          OBRIX / OVERVIEW
-        </span>
-        <span className="hidden sm:inline-block text-xs font-medium text-[#5D6675]">
-          {user ? `Signed in as ${user.full_name.split(' ')[0]}` : 'Location Intelligence Command Center'}
-        </span>
+        <button onClick={onMenu} aria-label="Open menu" className="lg:hidden p-1.5 -ml-1 rounded-lg text-[#5D6675] hover:bg-[#F6F8FC] cursor-pointer">
+          <Menu className="w-5 h-5" />
+        </button>
+        <span className="text-sm font-extrabold text-[#08111F]">{TITLES[pathname] || 'Obrix'}</span>
       </div>
 
       {/* Right: Actions & User Avatar */}
