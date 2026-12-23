@@ -13,7 +13,7 @@ export default function DashboardMetrics({ totalAnalyses, totalSaved, totalRepor
             {isLoading ? '...' : totalAnalyses}
           </div>
           <div className="text-xs text-[#5D6675] mt-1 font-medium">
-            Evaluated sites
+            Places you analyzed
           </div>
         </div>
         <div className="w-12 h-12 rounded-xl bg-[#E9EFFF] text-[#315CF5] flex items-center justify-center shrink-0">
@@ -31,7 +31,7 @@ export default function DashboardMetrics({ totalAnalyses, totalSaved, totalRepor
             {isLoading ? '...' : totalSaved}
           </div>
           <div className="text-xs text-[#5D6675] mt-1 font-medium">
-            Bookmarked opportunities
+            Places and comparisons
           </div>
         </div>
         <div className="w-12 h-12 rounded-xl bg-[#E7F7E9] text-[#43B96B] flex items-center justify-center shrink-0">
@@ -49,7 +49,7 @@ export default function DashboardMetrics({ totalAnalyses, totalSaved, totalRepor
             {isLoading ? '...' : totalReports}
           </div>
           <div className="text-xs text-[#5D6675] mt-1 font-medium">
-            Generated deliverables
+            Ready to read or print
           </div>
         </div>
         <div className="w-12 h-12 rounded-xl bg-[#F6F8FC] border border-[#DDE3EC] text-[#08111F] flex items-center justify-center shrink-0">

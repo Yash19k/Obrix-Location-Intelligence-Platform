@@ -1,8 +1,13 @@
 import { useNavigate } from 'react-router-dom'
+import useReportStore from '@/store/reportStore'
+import ReportViewerModal from '@/components/reports/ReportViewerModal'
+import ScoreBadge from '@/components/ui/ScoreBadge'
+import { businessLabel } from '@/lib/format'
 import { FileText, ArrowRight, Compass } from 'lucide-react'
 
 export default function ReportsPreview({ reports, isLoading }) {
   const navigate = useNavigate()
+  const { activeReport, setActiveReport, closeReportViewer } = useReportStore()
 
   return (
     <div className="bg-white border border-[#DDE3EC] rounded-2xl p-5 shadow-2xs font-sans flex flex-col justify-between">
@@ -14,12 +19,12 @@ export default function ReportsPreview({ reports, isLoading }) {
             </div>
             <div>
               <h3 className="text-base font-extrabold text-[#08111F]">Recent Reports</h3>
-              <p className="text-xs text-[#5D6675]">Generated deliverables</p>
+              <p className="text-xs text-[#5D6675]">Ready to read or print</p>
             </div>
           </div>
 
           <span className="text-xs font-mono font-bold text-[#8A94A3] bg-[#F6F8FC] px-2 py-0.5 rounded border border-[#DDE3EC]">
-            {reports.length} DOCS
+            {reports.length}
           </span>
         </div>
 
@@ -31,19 +36,17 @@ export default function ReportsPreview({ reports, isLoading }) {
         ) : reports.length === 0 ? (
           <div className="text-center py-6 px-3 bg-[#F6F8FC] border border-[#DDE3EC] rounded-xl my-2">
             <p className="text-xs text-[#5D6675] font-medium">No reports generated yet.</p>
-            <p className="text-[11px] text-[#8A94A3] mt-0.5">Generate 13-section AI reports after analyzing a site.</p>
+            <p className="text-[11px] text-[#8A94A3] mt-0.5">Choose “Create full report” in an analysis.</p>
           </div>
         ) : (
           <div className="space-y-2 my-2">
             {reports.slice(0, 3).map((rep) => {
-              const formattedBiz = rep.business_type
-                ? rep.business_type.replace('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase())
-                : 'Executive Study'
+              const formattedBiz = businessLabel(rep.business_type)
 
               return (
                 <div
                   key={rep.id}
-                  onClick={() => navigate('/reports')}
+                  onClick={() => setActiveReport(rep)}
                   className="flex items-center justify-between p-3 bg-[#F6F8FC] hover:bg-[#E9EFFF]/60 border border-[#DDE3EC] hover:border-[#315CF5]/30 rounded-xl transition-all duration-150 cursor-pointer group"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -61,11 +64,7 @@ export default function ReportsPreview({ reports, isLoading }) {
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    {rep.score && (
-                      <span className="text-xs font-mono font-bold text-[#315CF5] bg-[#E9EFFF] px-2 py-0.5 rounded-full border border-[#315CF5]/20">
-                        {Math.round(parseFloat(rep.score))} / 100
-                      </span>
-                    )}
+                    <ScoreBadge score={rep.score} />
                     <ArrowRight className="w-3.5 h-3.5 text-[#8A94A3] group-hover:text-[#315CF5] group-hover:translate-x-0.5 transition-all" />
                   </div>
                 </div>
@@ -82,6 +81,7 @@ export default function ReportsPreview({ reports, isLoading }) {
         <span>View all reports</span>
         <ArrowRight className="w-3.5 h-3.5" />
       </button>
+      {activeReport && <ReportViewerModal report={activeReport} onClose={closeReportViewer} />}
     </div>
   )
 }

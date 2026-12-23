@@ -1,10 +1,10 @@
 import { useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Plus, Sparkles, ArrowRight, Compass } from 'lucide-react'
+import { Sparkles, ArrowRight } from 'lucide-react'
 import useAnalysisStore from '@/store/analysisStore'
 import useLocationStore from '@/store/locationStore'
 import useReportStore from '@/store/reportStore'
-import useAuthStore from '@/store/authStore'
+import ErrorNote from '@/components/ui/ErrorNote'
 
 import DashboardMetrics from '@/components/dashboard/DashboardMetrics'
 import RecentAnalysesTable from '@/components/dashboard/RecentAnalysesTable'
@@ -16,8 +16,7 @@ import DashboardQuickActions from '@/components/dashboard/DashboardQuickActions'
 
 export default function Dashboard() {
   const navigate = useNavigate()
-  const { user } = useAuthStore()
-  const { requests, fetchList, isLoading: isAnalysisLoading } = useAnalysisStore()
+  const { requests, total, fetchList, isLoading: isAnalysisLoading, error } = useAnalysisStore()
   const { savedLocations, fetchLocations, isLoading: isLocLoading } = useLocationStore()
   const { reports, fetchReports, isLoading: isRepLoading } = useReportStore()
 
@@ -25,7 +24,7 @@ export default function Dashboard() {
     fetchList()
     fetchLocations()
     fetchReports()
-  }, [])
+  }, [fetchList, fetchLocations, fetchReports])
 
   return (
     <div className="max-w-7xl mx-auto space-y-8 font-sans pb-12 animate-fade-in">
@@ -74,11 +73,12 @@ export default function Dashboard() {
 
       {/* ── 2. Top Summary Metrics ──────────────────────────────────────────── */}
       <DashboardMetrics
-        totalAnalyses={requests.length}
+        totalAnalyses={total}
         totalSaved={savedLocations.length}
         totalReports={reports.length}
-        isLoading={isAnalysisLoading}
+        isLoading={(isAnalysisLoading && !total) || (isLocLoading && !savedLocations.length) || (isRepLoading && !reports.length)}
       />
+      <ErrorNote message={error} onRetry={fetchList} />
 
       {/* ── 3. Top Opportunity Spotlight (If Completed Analyses Exist) ──────── */}
       <TopOpportunitySpotlight requests={requests} />
@@ -86,17 +86,17 @@ export default function Dashboard() {
       {/* ── 4. Main Section Grid: Recent Analyses & Ask Obrix Module ───────── */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         <div className="lg:col-span-8">
-          <RecentAnalysesTable requests={requests} isLoading={isAnalysisLoading} />
+          <RecentAnalysesTable requests={requests} isLoading={isAnalysisLoading && requests.length === 0} />
         </div>
         <div className="lg:col-span-4">
-          <AskObrixModule />
+          <AskObrixModule requests={requests} />
         </div>
       </div>
 
       {/* ── 5. Lower Section Grid: Saved Locations & Recent Reports ────────── */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-        <SavedLocationsPreview savedLocations={savedLocations} isLoading={isLocLoading} />
-        <ReportsPreview reports={reports} isLoading={isRepLoading} />
+        <SavedLocationsPreview savedLocations={savedLocations} isLoading={isLocLoading && savedLocations.length === 0} />
+        <ReportsPreview reports={reports} isLoading={isRepLoading && reports.length === 0} />
       </div>
 
       {/* ── 6. Quick Platform Actions ───────────────────────────────────────── */}

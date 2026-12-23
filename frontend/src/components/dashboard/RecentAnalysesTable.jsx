@@ -1,8 +1,8 @@
-import { Link, useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { MapPin, Plus, ArrowRight, Clock, Store, Coffee, ShoppingBag, BookOpen } from 'lucide-react'
 import useMapStore from '@/store/mapStore'
-import useAnalysisStore from '@/store/analysisStore'
-import useAiChatStore from '@/store/aiChatStore'
+import { businessLabel, formatCoords, formatDate, scoreTier } from '@/lib/format'
+import { scoreOf } from '@/lib/analysis'
 
 const BIZ_ICONS = {
   pharmacy: Store,
@@ -11,61 +11,12 @@ const BIZ_ICONS = {
   stationery: BookOpen,
 }
 
-function getTierBadge(scoreNum) {
-  if (scoreNum >= 80) {
-    return { label: 'Strong Opportunity', bg: 'bg-[#E7F7E9]', text: 'text-[#43B96B]', border: 'border-[#43B96B]/30' }
-  } else if (scoreNum >= 60) {
-    return { label: 'Promising', bg: 'bg-[#E9EFFF]', text: 'text-[#315CF5]', border: 'border-[#315CF5]/30' }
-  } else if (scoreNum >= 40) {
-    return { label: 'Moderate', bg: 'bg-[#FEF3C7]', text: 'text-amber-700', border: 'border-amber-300' }
-  } else {
-    return { label: 'Weak', bg: 'bg-[#FEE2E2]', text: 'text-red-700', border: 'border-red-200' }
-  }
-}
-
 export default function RecentAnalysesTable({ requests, isLoading }) {
   const navigate = useNavigate()
+  const openAnalysis = useMapStore((s) => s.openAnalysis)
 
   const handleOpenAnalysis = (req) => {
-    if (!req) return
-
-    // Extract latitude and longitude with robust fallbacks
-    const rawLat = req.latitude ?? req.lat ?? (req.location?.latitude ?? req.location?.lat)
-    const rawLon = req.longitude ?? req.lon ?? req.lng ?? (req.location?.longitude ?? req.location?.lon)
-
-    const lat = rawLat !== undefined && rawLat !== null ? parseFloat(rawLat) : null
-    const lon = rawLon !== undefined && rawLon !== null ? parseFloat(rawLon) : null
-
-    // Extract radius and business type
-    const radius = req.radius_m ? parseInt(req.radius_m, 10) : req.radius ? parseInt(req.radius, 10) : 1000
-    const businessType = req.business_type ? req.business_type.toLowerCase() : 'pharmacy'
-
-    if (lat !== null && !isNaN(lat) && lon !== null && !isNaN(lon)) {
-      if (useAiChatStore.getState().resetChat) {
-        useAiChatStore.getState().resetChat()
-      }
-
-      const hasResult = !!(req.result || req.site_readiness_score)
-      const resultToSet = req.result ? req : (req.site_readiness_score ? { ...req, result: req } : null)
-
-      useMapStore.setState({
-        selectedLat: lat,
-        selectedLon: lon,
-        mapCenter: [lat, lon],
-        mapZoom: 16,
-        businessType,
-        radius,
-        analysisResult: hasResult ? resultToSet : null,
-        showPanel: hasResult,
-        isAnalyzing: false,
-        analysisError: null,
-      })
-
-      if (hasResult) {
-        useAnalysisStore.getState().setCurrentRequest(req)
-      }
-    }
-
+    openAnalysis(req.id, req)
     navigate('/analyze')
   }
 
@@ -113,16 +64,11 @@ export default function RecentAnalysesTable({ requests, isLoading }) {
         <div className="overflow-x-auto">
           <div className="space-y-2.5 min-w-[600px]">
             {requests.slice(0, 6).map((req) => {
-              const scoreVal = req.result?.site_readiness_score ? parseFloat(req.result.site_readiness_score) : null
-              const tier = scoreVal !== null ? getTierBadge(scoreVal) : null
-              const BizIcon = BIZ_ICONS[req.business_type?.toLowerCase()] || MapPin
-              const formattedBiz = req.business_type
-                ? req.business_type.replace('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase())
-                : 'Commercial Store'
-
-              const latStr = req.latitude ? parseFloat(req.latitude).toFixed(4) : ''
-              const lonStr = req.longitude ? parseFloat(req.longitude).toFixed(4) : ''
-              const coordText = latStr && lonStr ? `${latStr}° N, ${lonStr}° E` : 'Selected Coordinates'
+              const scoreVal = scoreOf(req)
+              const tier = scoreTier(scoreVal)
+              const BizIcon = BIZ_ICONS[req.business_type] || MapPin
+              const formattedBiz = businessLabel(req.business_type)
+              const coordText = formatCoords(req.latitude, req.longitude)
 
               return (
                 <div
@@ -158,13 +104,7 @@ export default function RecentAnalysesTable({ requests, isLoading }) {
                       <div className="flex items-center gap-3 text-xs text-[#5D6675] mt-1 font-mono">
                         <span className="flex items-center gap-1 text-[11px]">
                           <Clock className="w-3 h-3 text-[#8A94A3]" />
-                          {req.created_at
-                            ? new Date(req.created_at).toLocaleDateString('en-IN', {
-                                day: 'numeric',
-                                month: 'short',
-                                year: 'numeric',
-                              })
-                            : 'Recently'}
+                          {formatDate(req.created_at)}
                         </span>
                       </div>
                     </div>
@@ -174,7 +114,7 @@ export default function RecentAnalysesTable({ requests, isLoading }) {
                   <div className="flex items-center gap-4 shrink-0">
                     {scoreVal !== null ? (
                       <div className="flex items-center gap-3">
-                        <span className={`text-xs font-mono font-bold px-2.5 py-1 rounded-full ${tier.bg} ${tier.text} ${tier.border}`}>
+                        <span className={`text-xs font-mono font-bold px-2.5 py-1 rounded-full border ${tier.badge}`}>
                           {tier.label}
                         </span>
                         <div className="text-right">
@@ -185,8 +125,8 @@ export default function RecentAnalysesTable({ requests, isLoading }) {
                         </div>
                       </div>
                     ) : (
-                      <span className="text-xs font-mono text-[#8A94A3] uppercase bg-white px-2.5 py-1 rounded border border-[#DDE3EC]">
-                        {req.status || 'PENDING'}
+                      <span className="text-xs font-mono text-[#5D6675] bg-white px-2.5 py-1 rounded border border-[#DDE3EC]">
+                        {req.status === 'failed' ? 'No result' : 'Not finished'}
                       </span>
                     )}
 

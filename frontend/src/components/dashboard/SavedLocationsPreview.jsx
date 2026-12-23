@@ -1,5 +1,9 @@
 import { useNavigate } from 'react-router-dom'
-import { Bookmark, ArrowRight, Store, Coffee, ShoppingBag, BookOpen, MapPin } from 'lucide-react'
+import ScoreBadge from '@/components/ui/ScoreBadge'
+import { savedMeta, savedScore, isComparison } from '@/lib/analysis'
+import { businessLabel } from '@/lib/format'
+import useOpenSaved from '@/hooks/useOpenSaved'
+import { ArrowLeftRight, Bookmark, ArrowRight, Store, Coffee, ShoppingBag, BookOpen, MapPin } from 'lucide-react'
 
 const BIZ_ICONS = {
   pharmacy: Store,
@@ -10,6 +14,7 @@ const BIZ_ICONS = {
 
 export default function SavedLocationsPreview({ savedLocations, isLoading }) {
   const navigate = useNavigate()
+  const openSaved = useOpenSaved()
 
   return (
     <div className="bg-white border border-[#DDE3EC] rounded-2xl p-5 shadow-2xs font-sans flex flex-col justify-between">
@@ -21,12 +26,12 @@ export default function SavedLocationsPreview({ savedLocations, isLoading }) {
             </div>
             <div>
               <h3 className="text-base font-extrabold text-[#08111F]">Saved Locations</h3>
-              <p className="text-xs text-[#5D6675]">Bookmarked opportunities</p>
+              <p className="text-xs text-[#5D6675]">Places and comparisons</p>
             </div>
           </div>
 
           <span className="text-xs font-mono font-bold text-[#8A94A3] bg-[#F6F8FC] px-2 py-0.5 rounded border border-[#DDE3EC]">
-            {savedLocations.length} SITES
+            {savedLocations.length}
           </span>
         </div>
 
@@ -38,23 +43,21 @@ export default function SavedLocationsPreview({ savedLocations, isLoading }) {
         ) : savedLocations.length === 0 ? (
           <div className="text-center py-6 px-3 bg-[#F6F8FC] border border-[#DDE3EC] rounded-xl my-2">
             <p className="text-xs text-[#5D6675] font-medium">No saved locations yet.</p>
-            <p className="text-[11px] text-[#8A94A3] mt-0.5">Bookmark promising sites during map analysis.</p>
+            <p className="text-[11px] text-[#8A94A3] mt-0.5">Choose “Save” in an analysis to keep it here.</p>
           </div>
         ) : (
           <div className="space-y-2 my-2">
             {savedLocations.slice(0, 3).map((loc) => {
-              const BizIcon = BIZ_ICONS[loc.business_type?.toLowerCase()] || MapPin
-              const formattedBiz = loc.business_type
-                ? loc.business_type.replace('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase())
-                : 'Saved Site'
-              const latStr = loc.latitude ? parseFloat(loc.latitude).toFixed(4) : ''
-              const lonStr = loc.longitude ? parseFloat(loc.longitude).toFixed(4) : ''
-              const label = loc.title || (latStr ? `${latStr}° N, ${lonStr}° E` : 'Saved Location')
+              const meta = savedMeta(loc)
+              const pair = isComparison(meta)
+              const BizIcon = pair ? ArrowLeftRight : BIZ_ICONS[meta.business_type] || MapPin
+              const formattedBiz = pair ? 'Comparison' : businessLabel(meta.business_type)
+              const label = loc.name
 
               return (
                 <div
                   key={loc.id}
-                  onClick={() => navigate('/saved-locations')}
+                  onClick={() => (pair ? navigate('/saved-locations') : openSaved(loc))}
                   className="flex items-center justify-between p-3 bg-[#F6F8FC] hover:bg-[#E9EFFF]/60 border border-[#DDE3EC] hover:border-[#315CF5]/30 rounded-xl transition-all duration-150 cursor-pointer group"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -72,11 +75,7 @@ export default function SavedLocationsPreview({ savedLocations, isLoading }) {
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    {loc.score && (
-                      <span className="text-xs font-mono font-bold text-[#43B96B] bg-[#E7F7E9] px-2 py-0.5 rounded-full border border-[#43B96B]/20">
-                        {Math.round(parseFloat(loc.score))} / 100
-                      </span>
-                    )}
+                    <ScoreBadge score={savedScore(meta)} />
                     <ArrowRight className="w-3.5 h-3.5 text-[#8A94A3] group-hover:text-[#315CF5] group-hover:translate-x-0.5 transition-all" />
                   </div>
                 </div>

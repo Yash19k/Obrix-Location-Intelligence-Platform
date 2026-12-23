@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router-dom'
+import useMapStore from '@/store/mapStore'
 import { MapPin, GitCompare, Sparkles, FileText, ArrowRight } from 'lucide-react'
 
 const ACTIONS = [
@@ -15,6 +16,7 @@ const ACTIONS = [
     desc: 'Evaluate two candidate locations head-to-head',
     icon: GitCompare,
     route: '/analyze',
+    before: () => useMapStore.getState().startCompareMode(),
     color: 'text-[#315CF5]',
     bg: 'bg-[#E9EFFF]',
   },
@@ -28,7 +30,7 @@ const ACTIONS = [
   },
   {
     title: 'View Reports',
-    desc: 'Access 13-section consulting deliverables and PDF exports',
+    desc: 'Read, print or save your reports as PDF',
     icon: FileText,
     route: '/reports',
     color: 'text-[#08111F]',
@@ -42,8 +44,7 @@ export default function DashboardQuickActions() {
   return (
     <div className="space-y-3 font-sans">
       <div className="flex items-center justify-between">
-        <h3 className="text-base font-extrabold text-[#08111F]">Quick Platform Actions</h3>
-        <span className="text-xs font-mono text-[#8A94A3]">DIRECT NAVIGATION</span>
+        <h3 className="text-base font-extrabold text-[#08111F]">Quick actions</h3>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -52,7 +53,7 @@ export default function DashboardQuickActions() {
           return (
             <div
               key={act.title}
-              onClick={() => navigate(act.route)}
+              onClick={() => { act.before?.(); navigate(act.route) }}
               className="bg-white border border-[#DDE3EC] rounded-2xl p-4 shadow-2xs hover:shadow-md transition-all duration-200 cursor-pointer group hover:-translate-y-0.5 flex flex-col justify-between"
             >
               <div className="flex items-start justify-between mb-3">
