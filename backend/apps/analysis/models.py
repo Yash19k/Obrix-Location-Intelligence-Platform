@@ -7,6 +7,8 @@ WeightConfig:     Configurable factor weights per business type.
 """
 
 import uuid
+
+from django.contrib.gis.db import models as gis_models
 from django.db import models
 
 
@@ -115,3 +117,34 @@ class WeightConfig(models.Model):
 
     def __str__(self):
         return f"WeightConfig: {self.business_type} (default={self.is_default})"
+
+
+class OsmCoverage(models.Model):
+    """A box for which OsmFeature holds a complete import."""
+
+    name = models.CharField(max_length=100, unique=True)
+    south = models.FloatField()
+    west = models.FloatField()
+    north = models.FloatField()
+    east = models.FloatField()
+    feature_count = models.PositiveIntegerField(default=0)
+    data_date = models.DateField(help_text="Date of the OpenStreetMap data.")
+    imported_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.name} ({self.feature_count} features)"
+
+
+class OsmFeature(models.Model):
+    """One OpenStreetMap feature, reduced to what scoring needs."""
+
+    osm_id = models.CharField(max_length=32, unique=True)  # "node/123"
+    category = models.CharField(max_length=32, db_index=True)
+    name = models.CharField(max_length=255, blank=True)
+    lat = models.FloatField()
+    lon = models.FloatField()
+    point = gis_models.PointField(srid=4326, geography=True)  # GiST-indexed
+    tags = models.JSONField(default=dict)
+
+    def __str__(self):
+        return f"{self.name or self.osm_id} [{self.category}]"
