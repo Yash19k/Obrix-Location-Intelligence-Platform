@@ -1,79 +1,82 @@
-/**
- * Auth store — manages authentication state across the app.
- *
- * Design: Zustand with localStorage persistence for tokens.
- * The store is the single source of truth for auth state.
- */
+/** Who is signed in. Tokens live in localStorage; apiClient renews them. */
 
 import { create } from 'zustand'
 import { ACCESS_TOKEN_KEY, REFRESH_TOKEN_KEY, USER_KEY } from '@/constants'
 import authService from '@/services/authService'
+import { endSession, SESSION_EVENT } from '@/services/apiClient'
+import { apiError } from '@/lib/apiError'
 
-const useAuthStore = create((set, get) => ({
-  // ── State ─────────────────────────────────────────────────────────────────
-  user: JSON.parse(localStorage.getItem(USER_KEY) || 'null'),
+function storedUser() {
+  try {
+    return JSON.parse(localStorage.getItem(USER_KEY) || 'null')
+  } catch {
+    return null
+  }
+}
+
+const useAuthStore = create((set) => ({
+  user: storedUser(),
   accessToken: localStorage.getItem(ACCESS_TOKEN_KEY) || null,
-  refreshToken: localStorage.getItem(REFRESH_TOKEN_KEY) || null,
+  sessionExpired: false,
   isLoading: false,
   error: null,
 
-  // ── Computed ──────────────────────────────────────────────────────────────
-  isAuthenticated: () => !!get().accessToken,
-
-  // ── Actions ───────────────────────────────────────────────────────────────
   login: async (email, password) => {
     set({ isLoading: true, error: null })
     try {
-      const { data } = await authService.login(email, password)
-      const { access, refresh, user } = data
-
-      // Persist to localStorage
-      localStorage.setItem(ACCESS_TOKEN_KEY, access)
-      localStorage.setItem(REFRESH_TOKEN_KEY, refresh)
-      localStorage.setItem(USER_KEY, JSON.stringify(user))
-
-      set({ accessToken: access, refreshToken: refresh, user, isLoading: false })
+      const { data } = await authService.login(email.trim(), password)
+      localStorage.setItem(ACCESS_TOKEN_KEY, data.access)
+      localStorage.setItem(REFRESH_TOKEN_KEY, data.refresh)
+      localStorage.setItem(USER_KEY, JSON.stringify(data.user))
+      set({ accessToken: data.access, user: data.user, isLoading: false, sessionExpired: false })
       return { success: true }
     } catch (err) {
-      const message = err.response?.data?.message || 'Login failed. Please try again.'
+      const message = apiError(err, 'Could not sign in. Please try again.')
       set({ error: message, isLoading: false })
       return { success: false, error: message }
     }
   },
 
-  register: async (formData) => {
+  register: async (form) => {
     set({ isLoading: true, error: null })
     try {
-      await authService.register(formData)
+      await authService.register({ ...form, email: form.email.trim() })
       set({ isLoading: false })
       return { success: true }
     } catch (err) {
-      const message = err.response?.data?.message || 'Registration failed.'
+      const message = apiError(err, 'Could not create the account.')
       set({ error: message, isLoading: false })
       return { success: false, error: message }
     }
   },
 
   logout: async () => {
-    const { refreshToken } = get()
+    const refresh = localStorage.getItem(REFRESH_TOKEN_KEY)
+    endSession()
     try {
-      if (refreshToken) await authService.logout(refreshToken)
+      if (refresh) await authService.logout(refresh)
     } catch {
-      // Proceed with local logout even if server call fails
-    } finally {
-      localStorage.removeItem(ACCESS_TOKEN_KEY)
-      localStorage.removeItem(REFRESH_TOKEN_KEY)
-      localStorage.removeItem(USER_KEY)
-      set({ user: null, accessToken: null, refreshToken: null, error: null })
+      // Signed out on this device either way.
     }
   },
 
-  updateUser: (updatedUser) => {
-    localStorage.setItem(USER_KEY, JSON.stringify(updatedUser))
-    set({ user: updatedUser })
+  updateUser: (user) => {
+    localStorage.setItem(USER_KEY, JSON.stringify(user))
+    set({ user })
   },
 
   clearError: () => set({ error: null }),
 }))
+
+window.addEventListener(SESSION_EVENT, ({ detail }) => {
+  if (detail.ended) useAuthStore.setState({ user: null, accessToken: null, sessionExpired: !!detail.expired })
+  else useAuthStore.setState({ accessToken: detail.access })
+})
+
+// Signing in or out in another tab counts here too.
+window.addEventListener('storage', (event) => {
+  if (event.key !== ACCESS_TOKEN_KEY && event.key !== null) return
+  useAuthStore.setState({ accessToken: localStorage.getItem(ACCESS_TOKEN_KEY), user: storedUser() })
+})
 
 export default useAuthStore
