@@ -1,60 +1,44 @@
 import { create } from 'zustand'
 import locationService from '@/services/locationService'
+import { apiError } from '@/lib/apiError'
 
-const useLocationStore = create((set, get) => ({
+const useLocationStore = create((set) => ({
   savedLocations: [],
   isLoading: false,
   isSaving: false,
   error: null,
 
-  // Comparison modal state
-  isComparisonOpen: false,
-  secondaryResult: null,
-
   fetchLocations: async () => {
     set({ isLoading: true, error: null })
     try {
-      const { data } = await locationService.list()
-      const list = Array.isArray(data) ? data : data.results || []
-      set({ savedLocations: list, isLoading: false })
+      const { items } = await locationService.list()
+      set({ savedLocations: items, isLoading: false })
     } catch (err) {
-      if (err.response?.status !== 401) {
-        console.warn('fetchLocations failed:', err.message)
-      }
-      set({ isLoading: false })
+      set({ isLoading: false, error: apiError(err, 'Could not load your saved locations.') })
     }
   },
 
   saveLocation: async (payload) => {
-    set({ isSaving: true, error: null })
+    set({ isSaving: true })
     try {
       const { data } = await locationService.create(payload)
-      set((state) => ({
-        savedLocations: [data, ...state.savedLocations],
-        isSaving: false,
-      }))
+      set((state) => ({ savedLocations: [data, ...state.savedLocations], isSaving: false }))
       return { success: true, data }
     } catch (err) {
-      const msg = err.response?.data?.detail || err.response?.data?.name?.[0] || 'Failed to save location'
-      set({ isSaving: false, error: msg })
-      return { success: false, error: msg }
+      set({ isSaving: false })
+      return { success: false, error: apiError(err, 'Could not save the location.') }
     }
   },
 
   deleteLocation: async (id) => {
     try {
       await locationService.delete(id)
-      set((state) => ({
-        savedLocations: state.savedLocations.filter((loc) => loc.id !== id),
-      }))
+      set((state) => ({ savedLocations: state.savedLocations.filter((loc) => loc.id !== id) }))
       return { success: true }
     } catch (err) {
-      return { success: false, error: err.message }
+      return { success: false, error: apiError(err, 'Could not delete the location.') }
     }
   },
-
-  openComparison: (secondaryRes) => set({ isComparisonOpen: true, secondaryResult: secondaryRes }),
-  closeComparison: () => set({ isComparisonOpen: false, secondaryResult: null }),
 }))
 
 export default useLocationStore

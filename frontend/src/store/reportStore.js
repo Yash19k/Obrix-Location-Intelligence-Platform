@@ -1,58 +1,55 @@
 import { create } from 'zustand'
 import aiService from '@/services/aiService'
+import { apiError } from '@/lib/apiError'
+import { compactAnalysis } from '@/lib/analysis'
 
-const useReportStore = create((set, get) => ({
+const useReportStore = create((set) => ({
   reports: [],
   activeReport: null,
   isGenerating: false,
+  regeneratingId: null,
   isLoading: false,
   error: null,
 
   fetchReports: async () => {
     set({ isLoading: true, error: null })
     try {
-      const { data } = await aiService.listReports()
-      const list = Array.isArray(data) ? data : data.results || []
-      set({ reports: list, isLoading: false })
+      const { items } = await aiService.listReports()
+      set({ reports: items, isLoading: false })
     } catch (err) {
-      if (err.response?.status !== 401) {
-        console.warn('fetchReports error:', err.message)
-      }
-      set({ isLoading: false })
+      set({ isLoading: false, error: apiError(err, 'Could not load your reports.') })
     }
   },
 
-  generateReport: async (analysisData) => {
-    set({ isGenerating: true, error: null })
+  /** `signal` lets the user stop waiting; the report is then not opened. */
+  generateReport: async (analysis, signal) => {
+    set({ isGenerating: true })
     try {
-      const { data } = await aiService.generateReport({ analysis_data: analysisData })
-      set((state) => ({
-        reports: [data, ...state.reports],
-        activeReport: data,
-        isGenerating: false,
-      }))
+      const payload = analysis.id ? { analysis_request_id: analysis.id } : { analysis_data: compactAnalysis(analysis) }
+      const { data } = await aiService.generateReport(payload, signal)
+      set((state) => ({ reports: [data, ...state.reports], activeReport: data }))
       return { success: true, data }
     } catch (err) {
-      const msg = err.response?.data?.error || err.message || 'Failed to generate AI report.'
-      set({ isGenerating: false, error: msg })
-      return { success: false, error: msg }
+      if (signal?.aborted) return { success: false, cancelled: true }
+      return { success: false, error: apiError(err, 'Could not create the report.') }
+    } finally {
+      set({ isGenerating: false })
     }
   },
 
   regenerateReport: async (id) => {
-    set({ isGenerating: true, error: null })
+    set({ regeneratingId: id })
     try {
       const { data } = await aiService.regenerateReport(id)
       set((state) => ({
         reports: state.reports.map((r) => (r.id === id ? data : r)),
-        activeReport: data,
-        isGenerating: false,
+        activeReport: state.activeReport?.id === id ? data : state.activeReport,
       }))
       return { success: true, data }
     } catch (err) {
-      const msg = err.response?.data?.error || 'Failed to regenerate report.'
-      set({ isGenerating: false, error: msg })
-      return { success: false, error: msg }
+      return { success: false, error: apiError(err, 'Could not rewrite the report.') }
+    } finally {
+      set({ regeneratingId: null })
     }
   },
 
@@ -65,7 +62,7 @@ const useReportStore = create((set, get) => ({
       }))
       return { success: true }
     } catch (err) {
-      return { success: false, error: err.message }
+      return { success: false, error: apiError(err, 'Could not delete the report.') }
     }
   },
 
