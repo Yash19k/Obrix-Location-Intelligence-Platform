@@ -45,6 +45,11 @@ class SavedLocationSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Longitude must be between -180 and 180.")
         return value
 
+    def validate_description(self, value):
+        if len(value) > 20000:
+            raise serializers.ValidationError("The description is too long.")
+        return value
+
     def create(self, validated_data):
         lat = validated_data.pop("latitude")
         lon = validated_data.pop("longitude")

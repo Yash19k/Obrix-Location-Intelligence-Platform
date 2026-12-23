@@ -13,7 +13,10 @@ from django.contrib import admin
 from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
+from django.db import connection
 from django.http import JsonResponse
+
+from apps.locations.views import GeocodeView
 
 
 def health_check(request):
@@ -23,6 +26,17 @@ def health_check(request):
     No database query — intentionally lightweight.
     """
     return JsonResponse({"status": "ok"})
+
+
+def readiness_check(request):
+    """GET /health/ready/ — also checks the database. Used after a deploy."""
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM analysis_osmcoverage")
+            areas = cursor.fetchone()[0]
+    except Exception:
+        return JsonResponse({"status": "database unavailable"}, status=503)
+    return JsonResponse({"status": "ok", "map_areas": areas})
 
 
 def root_view(request):
@@ -44,6 +58,7 @@ def root_view(request):
 # API v1 URL patterns — each app owns its namespace
 api_v1_patterns = [
     path("auth/", include("apps.accounts.urls", namespace="accounts")),
+    path("geocode/", GeocodeView.as_view(), name="geocode"),
     path("locations/", include("apps.locations.urls", namespace="locations")),
     path("analysis/", include("apps.analysis.urls", namespace="analysis")),
     path("reports/", include("apps.reports.urls", namespace="reports")),
@@ -54,6 +69,7 @@ urlpatterns = [
     # Verification endpoints
     path("", root_view, name="root"),
     path("health/", health_check, name="health"),
+    path("health/ready/", readiness_check, name="ready"),
 
     # Admin
     path("admin/", admin.site.urls),
