@@ -10,7 +10,7 @@ Wraps all error responses in a consistent envelope:
 }
 """
 
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, Throttled
 from rest_framework.views import exception_handler
 from rest_framework.response import Response
 from rest_framework import status
@@ -37,7 +37,7 @@ def custom_exception_handler(exc, context):
         error_data = {
             "error": True,
             "code": explicit_code,
-            "message": _extract_message(response.data),
+            "message": _friendly_message(exc, response.data),
             "details": response.data if isinstance(response.data, dict) else {},
         }
         response.data = error_data
@@ -69,10 +69,18 @@ def _get_error_code(status_code: int) -> str:
         429: "throttled",
         500: "internal_server_error",
         502: "bad_gateway",
-        503: "osm_data_unavailable",
+        503: "service_unavailable",
         504: "gateway_timeout",
     }
     return codes.get(status_code, "error")
+
+
+def _friendly_message(exc, data) -> str:
+    if isinstance(exc, Throttled):
+        wait = f"{exc.wait:.0f} seconds" if exc.wait and exc.wait < 90 else (
+            f"{exc.wait / 60:.0f} minutes" if exc.wait else "a moment")
+        return f"Too many requests. Please try again in {wait}."
+    return _extract_message(data)
 
 
 def _extract_message(data) -> str:

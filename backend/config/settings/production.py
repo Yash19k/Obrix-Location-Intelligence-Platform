@@ -1,38 +1,38 @@
 """
 Production settings — extends base.py.
-Hardened for public-facing deployment on Render.
+
+The app runs behind a reverse proxy (Caddy on AWS) that terminates HTTPS and sets
+X-Forwarded-Proto and X-Forwarded-For.
 """
 
 from .base import *  # noqa: F401, F403
-import sentry_sdk
-from sentry_sdk.integrations.django import DjangoIntegration
-import environ
+from .base import MIDDLEWARE, env
 
-env = environ.Env()
-
-# ---------------------------------------------------------------------------
-# Security hardening
-# ---------------------------------------------------------------------------
 DEBUG = False
-SECURE_BROWSER_XSS_FILTER = True
-SECURE_CONTENT_TYPE_NOSNIFF = True
-SECURE_HSTS_SECONDS = 31536000  # 1 year
-SECURE_HSTS_INCLUDE_SUBDOMAINS = True
-SECURE_HSTS_PRELOAD = True
+
+# ── HTTPS ─────────────────────────────────────────────────────────────────────
+# Without this header Django thinks every proxied request is plain HTTP and
+# redirects it forever.
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SECURE_SSL_REDIRECT = True
+SECURE_REDIRECT_EXEMPT = [r"^health/"]  # health checks come over plain HTTP
+SECURE_HSTS_SECONDS = 31536000
+# Only for a domain of your own: it affects every subdomain.
+SECURE_HSTS_INCLUDE_SUBDOMAINS = SECURE_HSTS_PRELOAD = env.bool("HSTS_WHOLE_DOMAIN", default=False)
+SECURE_CONTENT_TYPE_NOSNIFF = True
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
+CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=[])
 X_FRAME_OPTIONS = "DENY"
 
-# ---------------------------------------------------------------------------
-# Static files — WhiteNoise serves directly from Gunicorn
-# ---------------------------------------------------------------------------
-MIDDLEWARE.insert(1, "whitenoise.middleware.WhiteNoiseMiddleware")  # noqa: F405
-STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
+# ── Static files (admin) ──────────────────────────────────────────────────────
+MIDDLEWARE.insert(1, "whitenoise.middleware.WhiteNoiseMiddleware")
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
+}
 
-# ---------------------------------------------------------------------------
-# Email — configure with SendGrid or SMTP in .env
-# ---------------------------------------------------------------------------
+# ── Email ─────────────────────────────────────────────────────────────────────
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 EMAIL_HOST = env("EMAIL_HOST", default="smtp.sendgrid.net")
 EMAIL_PORT = env.int("EMAIL_PORT", default=587)
@@ -40,20 +40,9 @@ EMAIL_USE_TLS = True
 EMAIL_HOST_USER = env("EMAIL_HOST_USER", default="")
 EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", default="")
 
-# ---------------------------------------------------------------------------
-# OpenStreetMap Data Source — defaults to 'overpass' in production
-# ---------------------------------------------------------------------------
-OSM_DATA_SOURCE = env("OSM_DATA_SOURCE", default="overpass")
-
-# ---------------------------------------------------------------------------
-# Sentry error monitoring
-# ---------------------------------------------------------------------------
+# ── Error monitoring (optional) ───────────────────────────────────────────────
 SENTRY_DSN = env("SENTRY_DSN", default="")
 if SENTRY_DSN:
-    sentry_sdk.init(
-        dsn=SENTRY_DSN,
-        integrations=[DjangoIntegration()],
-        traces_sample_rate=0.1,  # 10% of transactions for performance
-        send_default_pii=False,  # Never send PII to Sentry
-    )
+    import sentry_sdk
 
+    sentry_sdk.init(dsn=SENTRY_DSN, traces_sample_rate=0.1, send_default_pii=False)

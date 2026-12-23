@@ -5,7 +5,6 @@ All environment-specific settings (development.py, production.py)
 inherit from this file. Secrets are never stored here — always in .env.
 """
 
-import os
 from pathlib import Path
 from datetime import timedelta
 import environ
@@ -19,13 +18,15 @@ env = environ.Env(
     DEBUG=(bool, False),
     ALLOWED_HOSTS=(list, []),
 )
-environ.Env.read_env(BASE_DIR / ".env", overwrite=True)
+# Real environment variables win over the file.
+environ.Env.read_env(BASE_DIR / ".env")
 
 # ---------------------------------------------------------------------------
 # Groq AI Configuration
 # ---------------------------------------------------------------------------
 GROQ_API_KEY = env("GROQ_API_KEY", default="")
 GROQ_MODEL = env("GROQ_MODEL", default="openai/gpt-oss-120b")
+GROQ_FALLBACK_MODEL = env("GROQ_FALLBACK_MODEL", default="openai/gpt-oss-20b")
 
 # ---------------------------------------------------------------------------
 # Security
@@ -109,9 +110,23 @@ DATABASES = {
         "HOST": env("DB_HOST", default="localhost"),
         "PORT": env("DB_PORT", default="5432"),
         "CONN_MAX_AGE": 60,  # Persistent connections
+        "CONN_HEALTH_CHECKS": True,  # Replace a dropped connection instead of failing
         "OPTIONS": {
             "connect_timeout": 10,
         },
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Cache — in the database, so that all server processes share one copy (map data,
+# place searches, rate limits) and it survives a restart.
+# Create the table once with: python manage.py createcachetable
+# ---------------------------------------------------------------------------
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+        "LOCATION": "obrix_cache",
+        "OPTIONS": {"MAX_ENTRIES": 20000},
     }
 }
 
@@ -144,6 +159,8 @@ USE_TZ = True
 # Static & Media files
 # ---------------------------------------------------------------------------
 STATIC_URL = "/static/"
+DATA_UPLOAD_MAX_MEMORY_SIZE = 2 * 1024 * 1024
+
 STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
@@ -169,9 +186,16 @@ REST_FRAMEWORK = {
         "rest_framework.throttling.UserRateThrottle",
     ],
     "DEFAULT_THROTTLE_RATES": {
-        "anon": "100/day",
-        "user": "1000/day",
+        "anon": "60/min",
+        "user": "240/min",
+        "login": "10/min",
+        "register": "20/hour",
+        "analysis": "60/hour",
+        "ai": "40/hour",
+        "geocode": "60/min",
     },
+    # Proxies in front of the app; needed to rate-limit by the real client address.
+    "NUM_PROXIES": env.int("NUM_PROXIES", default=0),
 }
 
 # ---------------------------------------------------------------------------
@@ -197,21 +221,6 @@ SIMPLE_JWT = {
 # ---------------------------------------------------------------------------
 CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=[])
 CORS_ALLOW_CREDENTIALS = True
-
-# ---------------------------------------------------------------------------
-# Celery (async task queue — active from Phase 5)
-# ---------------------------------------------------------------------------
-CELERY_BROKER_URL = env("REDIS_URL", default="redis://localhost:6379/0")
-CELERY_RESULT_BACKEND = env("REDIS_URL", default="redis://localhost:6379/0")
-CELERY_ACCEPT_CONTENT = ["json"]
-CELERY_TASK_SERIALIZER = "json"
-CELERY_RESULT_SERIALIZER = "json"
-CELERY_TIMEZONE = TIME_ZONE
-
-# ---------------------------------------------------------------------------
-# OpenStreetMap Data Source — 'local' (PostGIS) or 'overpass' (Overpass API)
-# ---------------------------------------------------------------------------
-OSM_DATA_SOURCE = env("OSM_DATA_SOURCE", default="local")
 
 # ---------------------------------------------------------------------------
 # Logging
