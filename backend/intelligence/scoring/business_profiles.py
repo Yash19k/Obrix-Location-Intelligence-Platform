@@ -28,15 +28,13 @@ BUSINESS_PROFILES = {
             "schools": {"weight": 0.10, "category": "commercial", "bands": {150: 2, 300: 1, 600: 0.5}},
 
             # Category: accessibility
-            "parking": {"weight": 0.50, "category": "accessibility", "score_mapping": {80: 10, 50: 5, 20: 2}},
+            "street_network": {"weight": 0.50, "category": "accessibility", "score_mapping": {80: 10, 50: 5, 20: 2}},
             "road_access": {"weight": 0.50, "category": "accessibility", "score_mapping": {70: 10, 40: 5, 15: 2}},
         },
         "negative_factors": {
             # Category: competition
-            "competition": {"weight": 0.75, "category": "competition", "competitor_type": "pharmacy"},
-            "flood_risk": {"weight": 0.25, "category": "competition", "score_mapping": {80: -15, 50: -8, 20: -3}}
-        },
-        "recommendation_template": "Excellent healthcare ecosystem with strong long-term demand."
+            "competition": {"weight": 1.0, "category": "competition", "competitor_type": "pharmacy"}
+        }
     },
     "stationery": {
         "name": "Stationery / Book Store",
@@ -60,14 +58,13 @@ BUSINESS_PROFILES = {
             "hospitals": {"weight": 0.05, "category": "commercial", "bands": {150: 2, 300: 1}},
 
             # Category: accessibility
-            "parking": {"weight": 0.40, "category": "accessibility", "score_mapping": {80: 10, 50: 5, 20: 2}},
+            "street_network": {"weight": 0.40, "category": "accessibility", "score_mapping": {80: 10, 50: 5, 20: 2}},
             "road_access": {"weight": 0.60, "category": "accessibility", "score_mapping": {70: 10, 40: 5, 15: 2}},
         },
         "negative_factors": {
             # Category: competition
             "competition": {"weight": 1.0, "category": "competition", "competitor_type": "stationery"}
-        },
-        "recommendation_template": "Excellent student catchment due to nearby schools and coaching centres."
+        }
     },
     "cafe": {
         "name": "Cafe / Restaurant",
@@ -93,13 +90,12 @@ BUSINESS_PROFILES = {
             # Category: accessibility
             "metro": {"weight": 0.30, "category": "accessibility", "bands": {150: 18, 300: 12, 600: 6, 1000: 2}},
             "bus_stops": {"weight": 0.30, "category": "accessibility", "bands": {150: 12, 300: 8, 600: 4, 1000: 1}},
-            "parking": {"weight": 0.40, "category": "accessibility", "score_mapping": {80: 10, 50: 5, 20: 2}},
+            "street_network": {"weight": 0.40, "category": "accessibility", "score_mapping": {80: 10, 50: 5, 20: 2}},
         },
         "negative_factors": {
             # Category: competition
             "competition": {"weight": 1.0, "category": "competition", "competitor_type": "cafe"}
-        },
-        "recommendation_template": "Strong office and college footfall makes this location ideal for a cafe."
+        }
     },
     "grocery": {
         "name": "Grocery / Supermarket",
@@ -124,13 +120,12 @@ BUSINESS_PROFILES = {
             "hospitals": {"weight": 0.05, "category": "commercial", "bands": {150: 2, 300: 1}},
 
             # Category: accessibility
-            "parking": {"weight": 0.40, "category": "accessibility", "score_mapping": {80: 15, 50: 8, 20: 3}},
+            "street_network": {"weight": 0.40, "category": "accessibility", "score_mapping": {80: 15, 50: 8, 20: 3}},
             "road_access": {"weight": 0.60, "category": "accessibility", "score_mapping": {70: 10, 40: 5, 15: 2}},
         },
         "negative_factors": {
             # Category: competition
             "competition": {"weight": 1.0, "category": "competition", "competitor_type": "grocery"}
-        },
-        "recommendation_template": "High surrounding residential population creates consistent daily demand."
+        }
     }
 }

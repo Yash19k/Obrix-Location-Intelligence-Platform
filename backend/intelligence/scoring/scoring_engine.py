@@ -1,72 +1,115 @@
 """
 intelligence/scoring/scoring_engine.py
 
-Rebalanced deterministic, rule-based scoring engine for Obrix.
-Implements diminishing returns for positive factors, progressive competition penalties,
-and piecewise linear normalization to ensure a realistic, discriminative score distribution.
+Rule-based site scoring.
+
+Every number comes from mapped OpenStreetMap features; nothing is invented when
+data is missing. Counts are turned into densities per km² first, so a 500 m and a
+2 km analysis of the same place are comparable. The reference densities below are
+roughly the 90th percentile of business locations in Ahmedabad: a score of 100
+means "among the densest parts of the city", not "at least a few roads nearby".
 """
 
-import math
 import logging
+import math
+import re
 from typing import Any, Dict, List, Tuple
+
 from .business_profiles import BUSINESS_PROFILES
+from .normalization import log_normalize
 from .recommendation_engine import RecommendationEngine
+from .services.distance import get_distance_service
+from .services.roads import RoadService
 from .types import FactorScore, ScoreResult
 
 logger = logging.getLogger(__name__)
 
-def haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """
-    Computes haversine distance in meters between two points.
-    """
-    R = 6371000.0  # Earth radius in meters
-    phi1 = math.radians(lat1)
-    phi2 = math.radians(lat2)
-    delta_phi = math.radians(lat2 - lat1)
-    delta_lambda = math.radians(lon2 - lon1)
-    
-    a = math.sin(delta_phi / 2.0) ** 2 + \
-        math.cos(phi1) * math.cos(phi2) * \
-        math.sin(delta_lambda / 2.0) ** 2
-    c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
-    return R * c
+# Reference densities (features per km²) that earn a full index of 100.
+STREETS_PER_KM2 = 200
+HOMES_PER_KM2 = 240
+ACTIVITY_PER_KM2 = 60
+OFFICES_PER_KM2 = 50
+PARKS_PER_KM2 = 6
+
+# Closeness to the nearest major road, in metres → index.
+MAJOR_ROAD_BANDS = {0: 100, 150: 90, 400: 65, 1000: 30, 2000: 10}
+
+# Penalty for the 1st, 2nd, … closest competitor; 1 point for each one after that.
+COMPETITOR_PENALTIES = (5.0, 5.0, 8.0, 6.0, 6.0)
+MAX_COMPETITION_PENALTY = 40.0
+
+LABELS = {
+    "accessibility": "Accessibility",
+    "competition": "Competition",
+    "population": "Population & Catchment",
+    "commercial": "Commercial",
+    "environment": "Green Space",
+}
+
+# profile key → (sub-feature list, wording)
+NEARBY = {
+    "bus_stops": ("bus_stops", "Bus stop"),
+    "metro": ("metro", "Rail or metro station"),
+    "apartments": ("residential", "Housing"),
+    "hospitals": ("hospitals", "Hospital"),
+    "clinics": ("clinics", "Clinic"),
+    "diagnostic_centres": ("diagnostic_centres", "Diagnostic centre"),
+    "schools": ("schools", "School"),
+    "colleges": ("colleges", "College"),
+    "coaching_centres": ("coaching_centres", "Coaching centre"),
+    "malls": ("malls", "Commercial complex"),
+    "restaurants": ("restaurants", "Restaurant"),
+    "banks": ("banks", "Bank or ATM"),
+    "parks": ("parks", "Park"),
+}
+
+# profile key → (measured index, multiplier to the mapping's unit, strength, risk)
+AREA = {
+    "street_network": ("streets", 1, "Dense street network", "Sparse street network"),
+    "road_access": ("road_access", 1, "Major road close by", "Far from a major road"),
+    "residential_density": ("homes", 1, "Many homes mapped nearby", "Few homes mapped nearby"),
+    "population_density": ("streets", 200, "Dense residential streets", "Thinly built-up area"),
+    "residential_area": ("homes", 1, "Residential area nearby", "Few homes mapped nearby"),
+    "student_population": ("students", 1, "Many schools and colleges", "Few schools or colleges"),
+    "foot_traffic": ("activity", 1, "Busy commercial surroundings", "Quiet commercial surroundings"),
+    "office_density": ("offices", 1, "Many offices nearby", "Few offices nearby"),
+}
+
+COMPETITORS = {
+    "pharmacy": (("pharmacies",), "pharmacy", "pharmacies"),
+    "stationery": (("stationery_shops",), "stationery shop", "stationery shops"),
+    "cafe": (("cafes",), "cafe", "cafes"),
+    "grocery": (("grocery_stores", "supermarkets", "convenience_stores"), "grocery shop", "grocery shops"),
+}
+
+_CLINIC = re.compile(r"\b(clinic|doctors?|nursing home|dispensary)\b")
+_LAB = re.compile(r"\b(labs?|laborator\w+|diagnostics?|pathology|imaging)\b")
+_COLLEGE = re.compile(r"\b(college|university|institute of)\b")
+_COACHING = re.compile(r"\b(coaching|academy|classes|tuition|tutorials?)\b")
+
 
 def normalize_final_score(raw_score: float) -> float:
-    """
-    Applies non-linear piecewise normalization to match target scoring distribution.
-    Prevents inflation while ensuring high-fidelity discrimination:
-      - Raw < 30: Maps to [0, 40]
-      - Raw 30-50: Maps to [40, 55]
-      - Raw 50-70: Maps to [55, 68]
-      - Raw 70-80: Maps to [68, 75]
-      - Raw 80-90: Maps to [75, 85]
-      - Raw 90-96: Maps to [85, 90]
-      - Raw 96-100: Maps to [90, 95] (exceptional range, extremely rare)
-    """
-    if raw_score <= 0:
-        return 0.0
-    if raw_score >= 100:
-        return 95.0
-        
-    if raw_score < 30:
-        return raw_score * (40.0 / 30.0)
-    elif raw_score < 50:
-        return 40.0 + (raw_score - 30.0) * (55.0 - 40.0) / 20.0
-    elif raw_score < 70:
-        return 55.0 + (raw_score - 50.0) * (68.0 - 55.0) / 20.0
-    elif raw_score < 80:
-        return 68.0 + (raw_score - 70.0) * (75.0 - 68.0) / 10.0
-    elif raw_score < 90:
-        return 75.0 + (raw_score - 80.0) * (85.0 - 75.0) / 10.0
-    elif raw_score < 96:
-        return 85.0 + (raw_score - 90.0) * (90.0 - 85.0) / 6.0
-    else:
-        return 90.0 + (raw_score - 96.0) * (95.0 - 90.0) / 4.0
+    """Spread raw 0-100 scores so that the top range stays hard to reach."""
+    return round(_interpolate(raw_score, {0: 0, 30: 40, 50: 55, 70: 68, 80: 75, 90: 85, 96: 90, 100: 95}), 4)
+
+
+def _interpolate(value: float, mapping: Dict[float, float]) -> float:
+    """Piecewise-linear lookup, clamped at both ends."""
+    points = sorted(mapping.items())
+    if value <= points[0][0]:
+        return float(points[0][1])
+    for (x1, y1), (x2, y2) in zip(points, points[1:]):
+        if value <= x2:
+            return y1 + (y2 - y1) * (value - x1) / (x2 - x1)
+    return float(points[-1][1])
+
+
+def _distance_text(metres: float) -> str:
+    return f"{metres:.0f}m" if metres < 1000 else f"{metres / 1000:.1f}km".replace(".0km", "km")
+
 
 class RuleBasedScoringEngine:
-    """
-    ScoringEngine implementation using rebalanced rule-based spatial heuristics.
-    """
+    """Scores one location for one business type."""
 
     def calculate(
         self,
@@ -78,628 +121,266 @@ class RuleBasedScoringEngine:
         feature_result: Any = None,
     ) -> ScoreResult:
         """
-        Calculates category and overall scores using distance decay and diminishing returns.
+        ``feature_result`` carries the located features. Without it the counts are
+        used and every feature is assumed to be half a radius away.
         """
         biz_key = business_type.lower()
         if biz_key not in BUSINESS_PROFILES:
             biz_key = "pharmacy"
-
         profile = BUSINESS_PROFILES[biz_key]
-        category_weights = profile["category_weights"]
+        weights = profile["category_weights"]
 
-        # 1. Parse and extract subfeatures from GeoFeatures
-        subfeatures = self._parse_subfeatures(feature_result, feature_counts, lat, lon)
+        sub, counts = self._sort_features(feature_result, feature_counts, lat, lon, radius_m)
+        area_km2 = math.pi * (radius_m / 1000) ** 2
+        roads = self._roads(feature_result, lat, lon, radius_m)
+        index = self._indices(sub, counts, roads, area_km2)
 
-        # Track explanation details
-        positives_tracked = []
-        negatives_tracked = []
+        strengths: List[Tuple[str, float, str]] = []
+        risks: List[Tuple[str, float, str]] = []
+        scores: Dict[str, float] = {}
 
-        # Category scores dictionary
-        cat_scores = {
-            "accessibility": 50.0,
-            "competition": 50.0,
-            "population": 50.0,
-            "commercial": 50.0
-        }
+        for category in ("accessibility", "population", "commercial"):
+            total = 0.0
+            for key, cfg in profile["positive_factors"].items():
+                if cfg["category"] != category:
+                    continue
+                full = cfg["weight"] * 100
+                if key in AREA:
+                    points = self._area_points(key, cfg, index, full, category, strengths, risks)
+                else:
+                    points = self._nearby_points(key, cfg, sub, full, radius_m, category, strengths, risks)
+                total += points
+            scores[category] = round(max(0.0, min(100.0, total)), 1)
 
-        # ── Compute accessibility ──
-        acc_score, acc_pos, acc_neg = self._compute_accessibility(profile, subfeatures, feature_counts, lat, lon)
-        cat_scores["accessibility"] = acc_score
-        positives_tracked.extend(acc_pos)
-        negatives_tracked.extend(acc_neg)
+        scores["competition"], competition = self._competition(biz_key, sub, area_km2, radius_m, strengths, risks)
 
-        # ── Compute population ──
-        pop_score, pop_pos, pop_neg = self._compute_population(profile, subfeatures, feature_counts, lat, lon)
-        cat_scores["population"] = pop_score
-        positives_tracked.extend(pop_pos)
-        negatives_tracked.extend(pop_neg)
+        raw = sum(scores[cat] * weight for cat, weight in weights.items())
+        overall = round(normalize_final_score(max(0.0, min(100.0, raw))), 1)
+        scores["environment"] = round(index["parks"], 1)  # shown, but not part of the total
 
-        # ── Compute commercial ──
-        com_score, com_pos, com_neg = self._compute_commercial(profile, subfeatures, lat, lon)
-        cat_scores["commercial"] = com_score
-        positives_tracked.extend(com_pos)
-        negatives_tracked.extend(com_neg)
+        strengths.sort(key=lambda item: item[1], reverse=True)
+        risks.sort(key=lambda item: item[1])
+        top_positive = [s[0] for s in strengths[:3]] or ["No clear strengths in the mapped data"]
+        top_negative = [r[0] for r in risks[:3]] or ["No major risks in the mapped data"]
 
-        # ── Compute competition ──
-        comp_score, comp_pos, comp_neg = self._compute_competition(profile, subfeatures, feature_counts, biz_key, lat, lon)
-        cat_scores["competition"] = comp_score
-        positives_tracked.extend(comp_pos)
-        negatives_tracked.extend(comp_neg)
-
-        # 2. Weighted overall raw score calculation
-        raw_overall = sum(cat_scores[cat] * weight for cat, weight in category_weights.items())
-        raw_overall = max(0.0, min(100.0, raw_overall))
-        
-        # 3. Normalize score (piecewise distribution scaling)
-        overall = round(normalize_final_score(raw_overall), 1)
-
-        # 4. Sort and format explanations
-        positives_tracked.sort(key=lambda x: x[1], reverse=True)
-        negatives_tracked.sort(key=lambda x: x[1]) # More negative first
-
-        top_positive = [item[0] for item in positives_tracked[:3]]
-        top_negative = [item[0] for item in negatives_tracked[:3]]
-
-        # Clean fallback if empty
-        if not top_positive:
-            top_positive.append("Good overall profile compatibility")
-        if not top_negative:
-            top_negative.append("No major negative factors detected")
-
-        # 5. Generate recommendation
-        recommendation = RecommendationEngine.generate(biz_key, overall, top_positive, top_negative)
-
-        # 6. Build FactorScore objects for backward compatibility with frontend factor bars
         factors = {}
-        for cat, score in cat_scores.items():
-            cat_pos = [item[0] for item in positives_tracked if item[2] == cat]
-            cat_neg = [item[0] for item in negatives_tracked if item[2] == cat]
-            
-            explanation_parts = []
-            if cat_pos:
-                explanation_parts.append("Strengths: " + ", ".join(cat_pos[:2]))
-            if cat_neg:
-                explanation_parts.append("Risks: " + ", ".join(cat_neg[:2]))
-            
-            explanation = " | ".join(explanation_parts) if explanation_parts else "Neutral characteristics."
-
-            factors[cat] = FactorScore(
-                key=cat,
-                label=cat.title() if cat != "population" else "Population & Catchment",
-                score=score,
-                explanation=explanation,
-                inputs={"count": len(subfeatures.get(cat, []))},
-                sub_scores={}
-            )
-
-        # Environmental suitability (fallback for UI compatibility)
-        factors["environment"] = FactorScore(
-            key="environment",
-            label="Environmental Suitability",
-            score=75.0,
-            explanation="Area generally suitable with low natural risks.",
-            inputs={},
-            sub_scores={}
-        )
+        for cat, score in scores.items():
+            if cat == "environment":
+                n = len(sub["parks"])
+                text = f"{n} park{'' if n == 1 else 's'} or green space{'' if n == 1 else 's'} mapped within {_distance_text(radius_m)}. Not part of the overall score."
+            else:
+                parts = []
+                good = [s[0] for s in strengths if s[2] == cat][:2]
+                bad = [r[0] for r in risks if r[2] == cat][:2]
+                if good:
+                    parts.append("Strengths: " + ", ".join(good))
+                if bad:
+                    parts.append("Risks: " + ", ".join(bad))
+                text = " | ".join(parts) or "Nothing notable in the mapped data."
+            factors[cat] = FactorScore(key=cat, label=LABELS[cat], score=score, explanation=text)
 
         return ScoreResult(
             overall=overall,
             factors=factors,
-            weights_used=category_weights,
+            weights_used=weights,
             business_type=biz_key,
-            distance_metrics={},
-            density_metrics={},
-            road_hierarchy={"quality_score": 85.0, "dominant_type": "residential"},
-            competition_metrics={
-                "competitor_count": len(subfeatures.get("competition", [])),
-                "breakdown": {}
-            },
-            normalization_metadata={
-                "method": "rule-based-rebalanced",
-                "radius_m": radius_m
-            },
+            distance_metrics=self._distance_metrics(sub) if feature_result else {},
+            density_metrics={k: round(v / area_km2, 2) for k, v in counts.items()},
+            road_hierarchy=roads,
+            competition_metrics=competition,
+            normalization_metadata={"method": "area-normalised-rules", "radius_m": radius_m,
+                                    "raw_score": round(raw, 1),
+                                    "indices": {k: round(v, 1) for k, v in index.items()}},
             top_positive=top_positive,
             top_negative=top_negative,
-            recommendation=recommendation
+            recommendation=RecommendationEngine.generate(
+                biz_key, overall, [s[0] for s in strengths], [r[0] for r in risks]),
         )
 
-    def _parse_subfeatures(self, feature_result: Any, feature_counts: Dict[str, int], lat: float, lon: float) -> Dict[str, List[Dict[str, Any]]]:
-        """
-        Parses raw GeoFeatures or counts into discrete lists of dict representations with distance properties.
-        """
-        subfeatures = {k: [] for k in [
+    # ── Measuring ─────────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _sort_features(result, feature_counts, lat, lon, radius_m):
+        """Split the map categories into the finer lists that the profiles use."""
+        sub: Dict[str, List[Dict[str, Any]]] = {k: [] for k in (
             "hospitals", "clinics", "diagnostic_centres", "schools", "colleges",
             "coaching_centres", "restaurants", "cafes", "banks", "malls", "offices",
-            "bus_stops", "metro", "parks", "apartments", "competition", "pharmacies",
-            "stationery_shops", "grocery_stores", "supermarkets", "convenience_stores",
-            "residential"
-        ]}
+            "bus_stops", "metro", "parks", "residential", "pharmacies", "stationery_shops",
+            "grocery_stores", "supermarkets", "convenience_stores")}
 
-        if feature_result and hasattr(feature_result, "features"):
-            for cat, feats in feature_result.features.items():
-                for f in feats:
-                    name_lower = (f.name or "").lower()
-                    tags = f.tags or {}
-                    amenity = tags.get("amenity", "").lower()
-                    building = tags.get("building", "").lower()
-                    shop = tags.get("shop", "").lower()
-                    
-                    dist = haversine_distance(lat, lon, f.lat, f.lon)
-                    feat_dict = {"name": f.name or cat.title(), "distance": dist, "raw": f}
+        if result is None:
+            counts = {k: int(v or 0) for k, v in feature_counts.items()}
+            for cat, n in counts.items():
+                target = "malls" if cat == "commercial" else cat
+                if target in sub:
+                    sub[target] = [{"name": None, "distance": radius_m / 2, "feature": None}] * n
+            return sub, counts
 
-                    if cat == "hospitals":
-                        if any(x in amenity or x in name_lower for x in ["clinic", "doctor", "nursing_home"]):
-                            subfeatures["clinics"].append(feat_dict)
-                        elif "diagnostic" in name_lower or "lab" in name_lower or "diagnostic" in amenity:
-                            subfeatures["diagnostic_centres"].append(feat_dict)
-                        else:
-                            subfeatures["hospitals"].append(feat_dict)
-                            
-                    elif cat == "schools":
-                        if any(x in amenity or x in name_lower for x in ["college", "university"]):
-                            subfeatures["colleges"].append(feat_dict)
-                        elif any(x in name_lower or x in amenity for x in ["coaching", "academy", "language"]):
-                            subfeatures["coaching_centres"].append(feat_dict)
-                        else:
-                            subfeatures["schools"].append(feat_dict)
-                            
-                    elif cat == "restaurants":
-                        subfeatures["restaurants"].append(feat_dict)
-                            
-                    elif cat == "banks":
-                        if any(x in shop or x in building or x in name_lower for x in ["mall", "complex"]):
-                            subfeatures["malls"].append(feat_dict)
-                        else:
-                            subfeatures["banks"].append(feat_dict)
-                            
-                    elif cat == "bus_stops":
-                        if any(x in name_lower or x in amenity for x in ["metro", "subway", "rail"]):
-                            subfeatures["metro"].append(feat_dict)
-                        else:
-                            subfeatures["bus_stops"].append(feat_dict)
-                            
-                    elif cat == "parks":
-                        subfeatures["parks"].append(feat_dict)
+        measure = get_distance_service().distance
+        counts = {cat: len(feats) for cat, feats in result.features.items()}
+        for cat, feats in result.features.items():
+            if cat == "roads":
+                continue
+            for f in feats:
+                if f.lat is None or f.lon is None:
+                    continue
+                tags = f.tags or {}
+                name = (f.name or "").lower()
+                amenity = tags.get("amenity", "")
+                target = cat
+                if cat == "hospitals":
+                    if _LAB.search(name) or tags.get("healthcare") == "laboratory":
+                        target = "diagnostic_centres"
+                    elif amenity in ("clinic", "doctors", "nursing_home") or _CLINIC.search(name):
+                        target = "clinics"
+                elif cat == "schools":
+                    if amenity in ("college", "university") or tags.get("building") in ("college", "university") \
+                            or _COLLEGE.search(name):
+                        target = "colleges"
+                    elif amenity in ("language_school", "prep_school") or _COACHING.search(name):
+                        target = "coaching_centres"
+                elif cat == "bus_stops":
+                    if tags.get("railway") or tags.get("subway") == "yes" or tags.get("train") == "yes" \
+                            or tags.get("station") == "subway":
+                        target = "metro"
+                elif cat == "commercial":
+                    target = "malls"
+                if target in sub:
+                    sub[target].append({"name": f.name, "distance": measure(lat, lon, f.lat, f.lon), "feature": f})
+        for items in sub.values():
+            items.sort(key=lambda x: x["distance"])
+        return sub, counts
 
-                    elif cat == "pharmacies":
-                        subfeatures["pharmacies"].append(feat_dict)
+    @staticmethod
+    def _roads(result, lat, lon, radius_m) -> Dict[str, Any]:
+        if result is None:
+            return {}
+        roads = RoadService.analyse(result.features.get("roads", []), lat, lon, radius_m)
+        nearest = roads["nearest_major_m"]
+        return {**roads, "access": 0.0 if nearest is None else _interpolate(nearest, MAJOR_ROAD_BANDS)}
 
-                    elif cat == "stationery_shops":
-                        subfeatures["stationery_shops"].append(feat_dict)
+    @staticmethod
+    def _indices(sub, counts, roads, area_km2) -> Dict[str, float]:
+        """Measured 0-100 indices for the whole search area."""
+        def density(n):
+            return n / area_km2
 
-                    elif cat == "cafes":
-                        subfeatures["cafes"].append(feat_dict)
+        streets = min(100.0, density(counts.get("roads", 0)) / STREETS_PER_KM2 * 100)
+        access = roads.pop("access", streets)
+        road_access = 0.7 * access + 0.3 * streets
+        if roads:
+            roads["quality_score"] = round(road_access, 1)
+            roads["road_quality_label"] = (
+                "Excellent" if road_access >= 80 else "Good" if road_access >= 60
+                else "Fair" if road_access >= 40 else "Poor")
 
-                    elif cat == "grocery_stores":
-                        subfeatures["grocery_stores"].append(feat_dict)
+        def institutions(key):
+            # A campus is mapped as many buildings: count a name once, and skip
+            # unnamed buildings that are not tagged as an institution themselves.
+            names, unnamed = set(), 0
+            for item in sub[key]:
+                f = item["feature"]
+                if item["name"]:
+                    names.add(item["name"].strip().lower())
+                elif f is None or (f.tags or {}).get("amenity"):
+                    unnamed += 1
+            return len(names) + unnamed
 
-                    elif cat == "supermarkets":
-                        subfeatures["supermarkets"].append(feat_dict)
+        active = sum(len(sub[k]) for k in ("restaurants", "cafes", "banks", "offices", "malls", "bus_stops",
+                                           "metro", "supermarkets", "grocery_stores", "convenience_stores"))
+        # Relative to a 1 km circle; capped so that one school at 250 m is not a campus district.
+        to_1km = min(2.0, math.pi / area_km2)
+        return {
+            "streets": streets,
+            "road_access": road_access,
+            "homes": log_normalize(density(len(sub["residential"])), HOMES_PER_KM2),
+            "activity": log_normalize(density(active), ACTIVITY_PER_KM2),
+            "offices": log_normalize(density(sum(len(sub[k]) for k in ("offices", "malls", "banks"))), OFFICES_PER_KM2),
+            "students": min(100.0, (institutions("schools") * 12 + institutions("colleges") * 20) * to_1km),
+            "parks": log_normalize(density(len(sub["parks"])), PARKS_PER_KM2),
+        }
 
-                    elif cat == "convenience_stores":
-                        subfeatures["convenience_stores"].append(feat_dict)
+    @staticmethod
+    def _distance_metrics(sub) -> Dict[str, Any]:
+        return {
+            key: {"nearest_distance": round(items[0]["distance"], 1),
+                  "avg_distance": round(sum(i["distance"] for i in items) / len(items), 1),
+                  "nearest_name": items[0]["name"]}
+            for key, items in sub.items() if items
+        }
 
-                    elif cat == "offices":
-                        subfeatures["offices"].append(feat_dict)
+    # ── Scoring ───────────────────────────────────────────────────────────────
 
-                    elif cat == "residential":
-                        subfeatures["residential"].append(feat_dict)
-                        subfeatures["apartments"].append(feat_dict)
+    @staticmethod
+    def _area_points(key, cfg, index, full, category, strengths, risks) -> float:
+        measure, unit, good, bad = AREA[key]
+        mapping = {0: 0, **cfg["score_mapping"]}
+        points = _interpolate(index[measure] * unit, mapping) / max(mapping.values()) * full
+        if points >= full * 0.6:
+            strengths.append((f"{good} (+{points:.1f})", points, category))
+        elif points < full * 0.35:
+            risks.append((bad, points - full, category))
+        return points
 
-        # BACKWARD COMPATIBILITY: If list is empty but we have counts, mock virtual features
-        for key, parent in [
-            ("hospitals", "hospitals"), ("clinics", "hospitals"), ("diagnostic_centres", "hospitals"),
-            ("schools", "schools"), ("colleges", "schools"), ("coaching_centres", "schools"),
-            ("restaurants", "restaurants"), ("cafes", "restaurants"),
-            ("banks", "banks"), ("malls", "banks"), ("offices", "banks"),
-            ("bus_stops", "bus_stops"), ("metro", "bus_stops"),
-            ("parks", "parks"), ("apartments", "parks")
-        ]:
-            if not subfeatures[key]:
-                cnt = feature_counts.get(parent, 0)
-                if cnt > 0:
-                    ratio = 0.4 if key in ["hospitals", "colleges", "cafes", "malls"] else 0.6
-                    allocated = max(1, int(cnt * ratio))
-                    for i in range(allocated):
-                        v_dist = (800.0 / math.sqrt(cnt)) * (i + 0.2)
-                        subfeatures[key].append({
-                            "name": f"Virtual {key.replace('_', ' ').title()}",
-                            "distance": v_dist
-                        })
+    @staticmethod
+    def _nearby_points(key, cfg, sub, full, radius_m, category, strengths, risks) -> float:
+        """Closest three features count, with weights 1, 0.35 and 0.15."""
+        source, label = NEARBY[key]
+        bands = sorted(cfg["bands"].items())
+        items = sub[source]
+        values = sorted((next((v for limit, v in bands if i["distance"] <= limit), 0) for i in items), reverse=True)
+        raw = sum(v * m for v, m in zip(values, (1.0, 0.35, 0.15)))
+        points = raw / (max(cfg["bands"].values()) * 1.5) * full
+        if points >= full * 0.25:
+            strengths.append((f"{label} within {_distance_text(items[0]['distance'])} (+{points:.1f})", points, category))
+        elif full >= 20:
+            # Beyond the searched radius we cannot say that there is none.
+            reach = min(bands[-1][0], radius_m)
+            text = (f"Nearest {label.lower()} is {_distance_text(items[0]['distance'])} away" if points
+                    else f"No {label.lower()} mapped within {_distance_text(reach)}")
+            risks.append((text, (points - full) / 2, category))
+        return points
 
-        return subfeatures
+    @staticmethod
+    def _competition(biz_key, sub, area_km2, radius_m, strengths, risks) -> Tuple[float, Dict[str, Any]]:
+        sources, singular, plural = COMPETITORS[biz_key]
+        rivals = sorted((i for s in sources for i in sub[s]), key=lambda x: x["distance"])
 
-    def _compute_diminishing_score(self, feats: List[Dict[str, Any]], config_factor: Dict, label: str, cat_key: str) -> Tuple[float, List[Tuple[str, float, str]], float]:
-        """
-        Applies strong distance decay bands and diminishing returns for positive factors:
-          - Feature 1: 1.0 * score
-          - Feature 2: 0.35 * score
-          - Feature 3: 0.15 * score
-          - Feature 4+: 0.0
-        The final score is scaled relative to the factor weight (defines max points in the category).
-        """
-        bands = config_factor.get("bands", {})
-        weight = config_factor.get("weight", 1.0)
-        
-        raw_scores = []
-        closest_dist = float("inf")
+        penalty = 0.0
+        for n, rival in enumerate(rivals):
+            base = COMPETITOR_PENALTIES[n] if n < len(COMPETITOR_PENALTIES) else 1.0
+            d = rival["distance"]
+            penalty += base * (1.0 if d <= 200 else 0.6 if d <= 500 else 0.3 if d <= 1000 else 0.0)
+        penalty = min(MAX_COMPETITION_PENALTY, penalty)
+        # Scaled so that the maximum penalty means a score of 0, like the other factors.
+        score = round(100 - penalty / MAX_COMPETITION_PENALTY * 100, 1)
 
-        for f in feats:
-            d = f["distance"]
-            if d < closest_dist:
-                closest_dist = d
-            
-            # Find closest band limit
-            for max_d, score_val in sorted(bands.items()):
-                if d <= max_d:
-                    raw_scores.append(score_val)
-                    break
+        n = len(rivals)
+        if penalty:
+            risks.append((f"{n} {singular if n == 1 else plural} nearby (-{penalty:.1f})", -penalty, "competition"))
+        else:
+            strengths.append((f"No {singular} mapped within {_distance_text(min(1000, radius_m))}", 10.0, "competition"))
 
-        # Apply diminishing returns multipliers
-        raw_scores.sort(reverse=True)
-        multipliers = [1.0, 0.35, 0.15]
-        total_raw = 0.0
-        for idx, s in enumerate(raw_scores):
-            if idx < len(multipliers):
-                total_raw += s * multipliers[idx]
-            else:
-                break
-
-        # Scale raw score to max points allocated in the category
-        max_band_val = max(bands.values()) if bands else 10.0
-        max_possible_raw = max_band_val * (1.0 + 0.35 + 0.15)
-        
-        scale = (weight * 100.0) / max_possible_raw if max_possible_raw > 0 else 0.0
-        points = total_raw * scale
-
-        explanations = []
-        if points > 0:
-            formatted_dist = f"{int(closest_dist)}m" if closest_dist < 1000 else f"{closest_dist/1000.0:.1f}km"
-            explanations.append((f"{label} within {formatted_dist} (+{points:.1f})", points, cat_key))
-
-        return points, explanations, closest_dist
-
-    def _compute_accessibility(self, profile: Dict, subfeatures: Dict, feature_counts: Dict[str, int], lat: float, lon: float) -> Tuple[float, List[Tuple[str, float, str]], List[Tuple[str, float, str]]]:
-        pos = []
-        neg = []
-        
-        pos_cfg = profile["positive_factors"]
-        points_list = []
-
-        roads_cnt = feature_counts.get("roads", 0)
-        parks_cnt = feature_counts.get("parks", 0)
-
-        # Parking
-        parking_cfg = pos_cfg.get("parking", {})
-        if parking_cfg:
-            parking_val = min(100.0, (roads_cnt * 2.0) + (parks_cnt * 10.0))
-            mapped_pts = self._map_score(parking_val, parking_cfg.get("score_mapping", {}))
-            max_mapped = max(parking_cfg["score_mapping"].values())
-            scale = (parking_cfg["weight"] * 100.0) / max_mapped if max_mapped > 0 else 0.0
-            pts = mapped_pts * scale
-            points_list.append(pts)
-            if pts > (parking_cfg["weight"] * 50.0):
-                pos.append(("Good parking options", float(pts), "accessibility"))
-            else:
-                neg.append(("Limited parking options", float(-pts), "accessibility"))
-
-        # Road accessibility
-        road_cfg = pos_cfg.get("road_access", {})
-        if road_cfg:
-            road_val = min(100.0, roads_cnt * 4.0)
-            mapped_pts = self._map_score(road_val, road_cfg.get("score_mapping", {}))
-            max_mapped = max(road_cfg["score_mapping"].values())
-            scale = (road_cfg["weight"] * 100.0) / max_mapped if max_mapped > 0 else 0.0
-            pts = mapped_pts * scale
-            points_list.append(pts)
-            if pts > (road_cfg["weight"] * 50.0):
-                pos.append(("Main road nearby", float(pts), "accessibility"))
-            else:
-                neg.append(("Poor road accessibility", float(-pts), "accessibility"))
-
-        # Bus stops / Transit
-        bus_cfg = pos_cfg.get("bus_stops", {})
-        if bus_cfg:
-            bus_score, bus_pos, closest = self._compute_diminishing_score(subfeatures.get("bus_stops", []), bus_cfg, "Bus stop", "accessibility")
-            points_list.append(bus_score)
-            pos.extend(bus_pos)
-
-        # Metro
-        metro_cfg = pos_cfg.get("metro", {})
-        if metro_cfg:
-            metro_score, metro_pos, closest = self._compute_diminishing_score(subfeatures.get("metro", []), metro_cfg, "Metro station", "accessibility")
-            points_list.append(metro_score)
-            pos.extend(metro_pos)
-
-        overall_acc = sum(points_list)
-        overall_acc = max(0.0, min(100.0, overall_acc))
-        return round(overall_acc, 1), pos, neg
-
-    def _compute_population(self, profile: Dict, subfeatures: Dict, feature_counts: Dict[str, int], lat: float, lon: float) -> Tuple[float, List[Tuple[str, float, str]], List[Tuple[str, float, str]]]:
-        pos = []
-        neg = []
-        
-        pos_cfg = profile["positive_factors"]
-        points_list = []
-
-        roads_cnt = feature_counts.get("roads", 0)
-        parks_cnt = feature_counts.get("parks", 0)
-        schools_cnt = len(subfeatures.get("schools", []))
-        colleges_cnt = len(subfeatures.get("colleges", []))
-        restaurants_cnt = len(subfeatures.get("restaurants", []))
-
-        # Residential density
-        res_cfg = pos_cfg.get("residential_density", {})
-        if res_cfg:
-            res_val = min(100.0, (roads_cnt * 1.5) + (parks_cnt * 8.0))
-            mapped_pts = self._map_score(res_val, res_cfg["score_mapping"])
-            max_mapped = max(res_cfg["score_mapping"].values())
-            scale = (res_cfg["weight"] * 100.0) / max_mapped if max_mapped > 0 else 0.0
-            pts = mapped_pts * scale
-            points_list.append(pts)
-            if pts > (res_cfg["weight"] * 50.0):
-                pos.append(("Good residential density", float(pts), "population"))
-
-        # Population density
-        pop_cfg = pos_cfg.get("population_density", {})
-        if pop_cfg:
-            pop_val = min(20000.0, (roads_cnt * 300.0) + (parks_cnt * 1500.0))
-            mapped_pts = self._map_score(pop_val, pop_cfg["score_mapping"])
-            max_mapped = max(pop_cfg["score_mapping"].values())
-            scale = (pop_cfg["weight"] * 100.0) / max_mapped if max_mapped > 0 else 0.0
-            pts = mapped_pts * scale
-            points_list.append(pts)
-            if pts > (pop_cfg["weight"] * 50.0):
-                pos.append(("Solid population catchment", float(pts), "population"))
-
-        # Student population
-        student_cfg = pos_cfg.get("student_population", {})
-        if student_cfg:
-            student_val = min(100.0, schools_cnt * 12.0 + colleges_cnt * 20.0)
-            mapped_pts = self._map_score(student_val, student_cfg["score_mapping"])
-            max_mapped = max(student_cfg["score_mapping"].values())
-            scale = (student_cfg["weight"] * 100.0) / max_mapped if max_mapped > 0 else 0.0
-            pts = mapped_pts * scale
-            points_list.append(pts)
-            if pts > (student_cfg["weight"] * 50.0):
-                pos.append(("Strong student presence", float(pts), "population"))
-
-        # Foot traffic
-        ft_cfg = pos_cfg.get("foot_traffic", {})
-        if ft_cfg:
-            ft_val = min(100.0, restaurants_cnt * 3.0 + roads_cnt * 1.5)
-            mapped_pts = self._map_score(ft_val, ft_cfg["score_mapping"])
-            max_mapped = max(ft_cfg["score_mapping"].values())
-            scale = (ft_cfg["weight"] * 100.0) / max_mapped if max_mapped > 0 else 0.0
-            pts = mapped_pts * scale
-            points_list.append(pts)
-            if pts > (ft_cfg["weight"] * 50.0):
-                pos.append(("High pedestrian foot traffic", float(pts), "population"))
-
-        # Apartments
-        apt_cfg = pos_cfg.get("apartments", {})
-        if apt_cfg:
-            apt_score, apt_pos, closest = self._compute_diminishing_score(subfeatures.get("apartments", []), apt_cfg, "Apartment block", "population")
-            points_list.append(apt_score)
-            pos.extend(apt_pos)
-
-        # Residential Area (Stationery)
-        res_area_cfg = pos_cfg.get("residential_area", {})
-        if res_area_cfg:
-            res_val = min(100.0, roads_cnt * 2.5)
-            mapped_pts = self._map_score(res_val, res_area_cfg["score_mapping"])
-            max_mapped = max(res_area_cfg["score_mapping"].values())
-            scale = (res_area_cfg["weight"] * 100.0) / max_mapped if max_mapped > 0 else 0.0
-            pts = mapped_pts * scale
-            points_list.append(pts)
-            if pts > (res_area_cfg["weight"] * 50.0):
-                pos.append(("Residential area nearby", float(pts), "population"))
-
-        # Office density
-        office_cfg = pos_cfg.get("office_density", {})
-        if office_cfg:
-            office_val = min(100.0, len(subfeatures.get("offices", [])) * 25.0 + feature_counts.get("banks", 0) * 2.0)
-            mapped_pts = self._map_score(office_val, office_cfg["score_mapping"])
-            max_mapped = max(office_cfg["score_mapping"].values())
-            scale = (office_cfg["weight"] * 100.0) / max_mapped if max_mapped > 0 else 0.0
-            pts = mapped_pts * scale
-            points_list.append(pts)
-            if pts > (office_cfg["weight"] * 50.0):
-                pos.append(("High office density", float(pts), "population"))
-
-        overall_pop = sum(points_list)
-        overall_pop = max(0.0, min(100.0, overall_pop))
-        return round(overall_pop, 1), pos, neg
-
-    def _compute_commercial(self, profile: Dict, subfeatures: Dict, lat: float, lon: float) -> Tuple[float, List[Tuple[str, float, str]], List[Tuple[str, float, str]]]:
-        pos = []
-        neg = []
-        
-        pos_cfg = profile["positive_factors"]
-        points_list = []
-
-        # Hospital
-        hosp_cfg = pos_cfg.get("hospitals", {})
-        if hosp_cfg:
-            h_score, h_pos, closest = self._compute_diminishing_score(subfeatures.get("hospitals", []), hosp_cfg, "Hospital", "commercial")
-            points_list.append(h_score)
-            pos.extend(h_pos)
-
-        # Clinics
-        clinic_cfg = pos_cfg.get("clinics", {})
-        if clinic_cfg:
-            c_score, c_pos, closest = self._compute_diminishing_score(subfeatures.get("clinics", []), clinic_cfg, "Clinic", "commercial")
-            points_list.append(c_score)
-            pos.extend(c_pos)
-
-        # Diagnostic Centres
-        diag_cfg = pos_cfg.get("diagnostic_centres", {})
-        if diag_cfg:
-            d_score, d_pos, closest = self._compute_diminishing_score(subfeatures.get("diagnostic_centres", []), diag_cfg, "Diagnostic centre", "commercial")
-            points_list.append(d_score)
-            pos.extend(d_pos)
-
-        # Schools
-        school_cfg = pos_cfg.get("schools", {})
-        if school_cfg:
-            s_score, s_pos, closest = self._compute_diminishing_score(subfeatures.get("schools", []), school_cfg, "School", "commercial")
-            points_list.append(s_score)
-            pos.extend(s_pos)
-
-        # Colleges
-        coll_cfg = pos_cfg.get("colleges", {})
-        if coll_cfg:
-            co_score, co_pos, closest = self._compute_diminishing_score(subfeatures.get("colleges", []), coll_cfg, "College", "commercial")
-            points_list.append(co_score)
-            pos.extend(co_pos)
-
-        # Coaching Centres
-        coach_cfg = pos_cfg.get("coaching_centres", {})
-        if coach_cfg:
-            cc_score, cc_pos, closest = self._compute_diminishing_score(subfeatures.get("coaching_centres", []), coach_cfg, "Coaching centre", "commercial")
-            points_list.append(cc_score)
-            pos.extend(cc_pos)
-
-        # Malls
-        mall_cfg = pos_cfg.get("malls", {})
-        if mall_cfg:
-            m_score, m_pos, closest = self._compute_diminishing_score(subfeatures.get("malls", []), mall_cfg, "Mall", "commercial")
-            points_list.append(m_score)
-            pos.extend(m_pos)
-
-        # Restaurants / Dining
-        rest_cfg = pos_cfg.get("restaurants", {})
-        if rest_cfg:
-            r_score, r_pos, closest = self._compute_diminishing_score(subfeatures.get("restaurants", []), rest_cfg, "Dining hub", "commercial")
-            points_list.append(r_score)
-            pos.extend(r_pos)
-
-        # Banks
-        bank_cfg = pos_cfg.get("banks", {})
-        if bank_cfg:
-            bk_score, bk_pos, closest = self._compute_diminishing_score(subfeatures.get("banks", []), bank_cfg, "Financial service", "commercial")
-            points_list.append(bk_score)
-            pos.extend(bk_pos)
-
-        # Parks
-        park_cfg = pos_cfg.get("parks", {})
-        if park_cfg:
-            pk_score, pk_pos, closest = self._compute_diminishing_score(subfeatures.get("parks", []), park_cfg, "Park", "commercial")
-            points_list.append(pk_score)
-            pos.extend(pk_pos)
-
-        overall_com = sum(points_list)
-        overall_com = max(0.0, min(100.0, overall_com))
-        return round(overall_com, 1), pos, neg
-
-    def _compute_competition(self, profile: Dict, subfeatures: Dict, feature_counts: Dict[str, int], biz_key: str, lat: float, lon: float) -> Tuple[float, List[Tuple[str, float, str]], List[Tuple[str, float, str]]]:
-        pos = []
-        neg = []
-        
-        neg_cfg = profile["negative_factors"]
-        weights = []
-        sub_penalties = []
-
-        comp_cfg = neg_cfg.get("competition", {})
-        if comp_cfg:
-            competitor_type = comp_cfg.get("competitor_type", biz_key)
-            
-            competitors = []
-            if competitor_type == "pharmacy":
-                competitors = list(subfeatures.get("pharmacies", []))
-            elif competitor_type == "stationery":
-                competitors = list(subfeatures.get("stationery_shops", []))
-            elif competitor_type == "cafe":
-                competitors = list(subfeatures.get("cafes", []))
-            elif competitor_type == "grocery":
-                competitors = (
-                    list(subfeatures.get("grocery_stores", [])) +
-                    list(subfeatures.get("supermarkets", [])) +
-                    list(subfeatures.get("convenience_stores", []))
-                )
-
-            # If no actual competitors are parsed, but the counts suggest they exist, mock them
-            if not competitors:
-                parent_count = feature_counts.get("hospitals" if competitor_type == "pharmacy" else "schools" if competitor_type == "stationery" else "restaurants" if competitor_type == "cafe" else "banks", 0)
-                if parent_count > 0:
-                    allocated = max(1, int(parent_count * 0.15))
-                    for i in range(allocated):
-                        v_dist = (800.0 / math.sqrt(parent_count)) * (i + 0.3)
-                        competitors.append({
-                            "name": f"Virtual Competitor {competitor_type.title()}",
-                            "distance": v_dist
-                        })
-
-            subfeatures["competition"] = competitors
-
-            # Apply progressive competitor penalty multipliers:
-            # 1: -5, 2: -10 (incremental -5), 3: -18 (incremental -8), 5: -30 (incremental -6)
-            progressive_penalties = [5.0, 5.0, 8.0, 6.0, 6.0]
-            penalty = 0.0
-            
-            # Sort competitors by distance (closest first)
-            competitors.sort(key=lambda x: x["distance"])
-            
-            for idx, c in enumerate(competitors):
-                d = c["distance"]
-                
-                # Base penalty step
-                if idx < len(progressive_penalties):
-                    base_p = progressive_penalties[idx]
-                else:
-                    base_p = 1.0  # nominal for 6th+ competitor
-                    
-                # Distance decay modifier
-                if d <= 200:
-                    distance_mod = 1.0
-                elif d <= 500:
-                    distance_mod = 0.6
-                elif d <= 1000:
-                    distance_mod = 0.3
-                else:
-                    distance_mod = 0.0
-                    
-                penalty += base_p * distance_mod
-
-            penalty = min(40.0, penalty) # cap at 40 max penalty
-            sub_penalties.append(penalty)
-            weights.append(comp_cfg["weight"])
-            
-            if len(competitors) > 0 and penalty > 0:
-                competitor_label = "competitor" if len(competitors) == 1 else "competitor pharmacies" if competitor_type == "pharmacy" else f"competitor {competitor_type}s"
-                neg.append((f"{len(competitors)} {competitor_label} nearby (-{penalty:.1f})", -penalty, "competition"))
-
-        # Flood risk
-        flood_cfg = neg_cfg.get("flood_risk", {})
-        if flood_cfg:
-            flood_val = 10.0
-            pts = abs(self._map_score(flood_val, flood_cfg["score_mapping"]))
-            max_mapped = max(abs(x) for x in flood_cfg["score_mapping"].values())
-            scale = (flood_cfg["weight"] * 100.0) / max_mapped if max_mapped > 0 else 0.0
-            penalty = pts * scale
-            sub_penalties.append(penalty)
-            weights.append(flood_cfg["weight"])
-            if penalty > 3:
-                neg.append(("Moderate flood risk zone (-8.0)", -penalty, "competition"))
-
-        overall_comp = 100.0 - sum(sub_penalties)
-        overall_comp = max(0.0, min(100.0, overall_comp))
-        return round(overall_comp, 1), pos, neg
-
-    def _map_score(self, val: float, mapping: Dict[float, float]) -> float:
-        """
-        Maps a continuous variable to its point score contribution by linear interpolation.
-        """
-        sorted_map = sorted(mapping.items())
-        if val <= sorted_map[0][0]:
-            return sorted_map[0][1]
-        if val >= sorted_map[-1][0]:
-            return sorted_map[-1][1]
-            
-        # Interpolate
-        for i in range(len(sorted_map) - 1):
-            x1, y1 = sorted_map[i]
-            x2, y2 = sorted_map[i+1]
-            if x1 <= val <= x2:
-                return y1 + (y2 - y1) * (val - x1) / (x2 - x1)
-        return 0.0
+        breakdown: Dict[str, int] = {}
+        listed = []
+        for rival in rivals:
+            f = rival["feature"]
+            if f is None:
+                continue
+            tags = f.tags or {}
+            tag = next((f"{k}={tags[k]}" for k in ("amenity", "shop", "healthcare") if tags.get(k)), f.category)
+            breakdown[tag] = breakdown.get(tag, 0) + 1
+            listed.append({"name": f.name or f"Unnamed {singular}", "distance_m": round(rival["distance"], 1),
+                           "lat": f.lat, "lon": f.lon, "tag": tag, "category": f.category})
+        distances = [r["distance"] for r in rivals]
+        return score, {
+            "competitor_count": n,
+            "competitor_label": plural,
+            "competitor_breakdown": breakdown,
+            "has_direct_competitors": n > 0,
+            "competition_level": "Low" if score >= 75 else "Medium" if score >= 45 else "High",
+            "competition_density": round(n / area_km2, 2),
+            "nearest_distance_m": round(distances[0], 1) if n else None,
+            "avg_distance_m": round(sum(distances) / n, 1) if n else None,
+            "competitors": listed[:15],
+        }

@@ -1,38 +1,38 @@
 """
 intelligence/scoring/recommendation_engine.py
 
-Recommendation engine for Obrix.
-Generates highly specific, contextual, rule-based suitability recommendations.
+Turns the score and its measured reasons into one plain sentence.
 """
 
 from typing import List
+
 from .business_profiles import BUSINESS_PROFILES
+
+
+def _reason(text: str) -> str:
+    """"Hospital within 120m (+12.3)" → "hospital within 120m"."""
+    text = text.split(" (")[0]
+    return text[0].lower() + text[1:] if text else text
+
 
 class RecommendationEngine:
     @staticmethod
-    def generate(business_type: str, overall_score: float, top_positive: List[str], top_negative: List[str]) -> str:
-        """
-        Generates a business-specific, contextual recommendation based on score and factors.
-        """
-        biz_key = business_type.lower()
-        profile = BUSINESS_PROFILES.get(biz_key, BUSINESS_PROFILES["pharmacy"])
-        template = profile.get("recommendation_template", "Ideal location based on suitability metrics.")
+    def generate(business_type: str, overall_score: float, strengths: List[str], risks: List[str]) -> str:
+        profile = BUSINESS_PROFILES.get(business_type.lower(), BUSINESS_PROFILES["pharmacy"])
+        name = profile["name"].split(" / ")[0].lower()
 
-        if overall_score >= 80:
-            rating = "Highly recommended."
-            prefix = "Excellent"
+        if overall_score >= 75:
+            verdict = f"Strong location for a {name}."
         elif overall_score >= 60:
-            rating = "Good potential."
-            prefix = "Suitable"
+            verdict = f"Promising location for a {name}."
+        elif overall_score >= 45:
+            verdict = f"Mixed location for a {name}."
         else:
-            rating = "Caution advised."
-            prefix = "Challenging"
+            verdict = f"Weak location for a {name}."
 
-        # Incorporate top positive reason if available
-        reason_suffix = ""
-        if top_positive:
-            # Extract main factor description by stripping out point values
-            best_reason = top_positive[0].split(" (+")[0].split(" (")[0]
-            reason_suffix = f" backed by strong {best_reason.lower()}."
-
-        return f"{rating} {template}{reason_suffix}"
+        parts = [verdict]
+        if strengths:
+            parts.append("In its favour: " + " and ".join(_reason(s) for s in strengths[:2]) + ".")
+        if risks:
+            parts.append("Watch out for: " + " and ".join(_reason(r) for r in risks[:2]) + ".")
+        return " ".join(parts)
