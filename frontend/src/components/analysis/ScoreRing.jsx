@@ -1,19 +1,9 @@
 import { useEffect, useState } from 'react'
-
-const TIERS = [
-  { min: 80, label: 'Excellent', color: '#43B96B' },
-  { min: 60, label: 'Good',      color: '#315CF5' },
-  { min: 40, label: 'Fair',      color: '#D97706' },
-  { min: 0,  label: 'Poor',      color: '#EF4444' },
-]
-
-function getTier(score) {
-  return TIERS.find((t) => score >= t.min) ?? TIERS[TIERS.length - 1]
-}
+import { scoreTier } from '@/lib/format'
 
 export default function ScoreRing({ score = 0, size = 140 }) {
   const [animScore, setAnimScore] = useState(0)
-  const tier = getTier(score)
+  const tier = scoreTier(score)
 
   const radius = (size - 20) / 2
   const circumference = 2 * Math.PI * radius
@@ -40,7 +30,7 @@ export default function ScoreRing({ score = 0, size = 140 }) {
             cy={size / 2}
             r={radius}
             fill="none"
-            stroke="#EEF1F5"
+            stroke="#E2E8F0"
             strokeWidth={10}
           />
 
@@ -78,7 +68,7 @@ export default function ScoreRing({ score = 0, size = 140 }) {
 
       {/* Tier Label Badge */}
       <span
-        className="px-3 py-1 rounded-full text-xs font-bold font-sans uppercase tracking-wider"
+        className="px-3 py-1 rounded-full text-xs font-bold font-sans"
         style={{
           backgroundColor: `${tier.color}15`,
           color: tier.color,

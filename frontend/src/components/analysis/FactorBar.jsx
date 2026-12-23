@@ -11,8 +11,8 @@ export default function FactorBar({
   label,
   icon,
   value = 0,
-  factorKey,
   explanation = '',
+  note = '',
   delay = 0,
 }) {
   const [width, setWidth] = useState(0)
@@ -23,8 +23,6 @@ export default function FactorBar({
     return () => clearTimeout(t)
   }, [value, delay])
 
-  const tier = value >= 75 ? 'High' : value >= 50 ? 'Medium' : 'Low'
-
   return (
     <div className="space-y-1.5 font-sans">
       {/* Label & Score row */}
@@ -32,17 +30,17 @@ export default function FactorBar({
         <div className="flex items-center gap-2">
           <span className="text-sm leading-none">{icon}</span>
           <span className="text-xs font-bold text-[#08111F] font-sans">{label}</span>
+          {note && <span className="text-[11px] text-[#5D6675]">({note})</span>}
         </div>
         <div className="flex items-center gap-2.5">
-          <span className="text-[11px] font-mono text-[#5D6675]">{tier}</span>
           <span className="text-xs font-mono font-extrabold text-[#08111F]">
-            {Math.round(value)} / 100
+            {Math.round(value)}/100
           </span>
         </div>
       </div>
 
       {/* Progress Track */}
-      <div className="h-2 rounded-full bg-[#EEF1F5] overflow-hidden">
+      <div className="h-2 rounded-full bg-[#E2E8F0] overflow-hidden">
         {/* Fill */}
         <div
           className="h-full rounded-full"
